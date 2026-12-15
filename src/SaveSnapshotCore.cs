@@ -57,6 +57,15 @@ namespace CityPerformance
             dirty.Clear();
         }
 
+        public void InvalidateWhere(Predicate<object> match)
+        {
+            if (match == null || entries.Count == 0) return;
+            var remove = new List<object>();
+            foreach (var key in entries.Keys)
+                if (match(key)) remove.Add(key);
+            for (int i = 0; i < remove.Count; i++) entries.Remove(remove[i]);
+        }
+
         public void ClearDirtyFlags()
         {
             dirty.Clear();

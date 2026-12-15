@@ -57,11 +57,11 @@ namespace CityPerformance
                 PatchPostfix(AccessTools.DeclaredMethod(typeof(InteriorInstallationFirmContract), "DoInstallation", Type.EmptyTypes), nameof(MarkAllPlayerBuildings));
                 PatchPostfix(AccessTools.DeclaredMethod(typeof(MovingServiceContract), "DoMove", Type.EmptyTypes), nameof(MarkAllPlayerBuildings));
 
-                // City-wide daily/rival invalidation hooks (safe blanket invalidation at midnight & rival actions)
-                PatchPostfix(AccessTools.DeclaredMethod(typeof(GameManager), "NewDay", Type.EmptyTypes), nameof(InvalidateAll));
-                PatchPostfix(AccessTools.DeclaredMethod(typeof(BigAmbitions.Rivals.RivalsHelper), "RunHourly", Type.EmptyTypes), nameof(InvalidateAll));
-                PatchPostfix(AccessTools.DeclaredMethod(typeof(BigAmbitions.Rivals.RivalsHelper), "RunDaily", Type.EmptyTypes), nameof(InvalidateAll));
-                PatchPostfix(AccessTools.DeclaredMethod(typeof(RealEstateHelper), "RunDaily", Type.EmptyTypes), nameof(InvalidateAll));
+                // City-wide daily/rival invalidation hooks (invalidate buildings at midnight/rivals while keeping immutable historical FinancialSummaries)
+                PatchPostfix(AccessTools.DeclaredMethod(typeof(GameManager), "NewDay", Type.EmptyTypes), nameof(InvalidateAllBuildings));
+                PatchPostfix(AccessTools.DeclaredMethod(typeof(BigAmbitions.Rivals.RivalsHelper), "RunHourly", Type.EmptyTypes), nameof(InvalidateAllBuildings));
+                PatchPostfix(AccessTools.DeclaredMethod(typeof(BigAmbitions.Rivals.RivalsHelper), "RunDaily", Type.EmptyTypes), nameof(InvalidateAllBuildings));
+                PatchPostfix(AccessTools.DeclaredMethod(typeof(RealEstateHelper), "RunDaily", Type.EmptyTypes), nameof(InvalidateAllBuildings));
                 PatchPostfix(AccessTools.DeclaredMethod(typeof(BuildingManager), "EnterBuilding", new[] { typeof(Buildings.Building), typeof(bool) }), nameof(MarkActiveIndoorDirty));
                 PatchPostfix(AccessTools.DeclaredMethod(typeof(BuildingManager), "ExitBuilding", new[] { typeof(bool) }), nameof(MarkActiveIndoorDirty));
 
@@ -191,6 +191,11 @@ namespace CityPerformance
                 Cache.MarkDirty(mgr.buildingRegistration);
                 activeIndoorBuilding = BuildingManager.IsInsideBuilding ? mgr.buildingRegistration : null;
             }
+        }
+
+        internal static void InvalidateAllBuildings()
+        {
+            Cache.InvalidateWhere(k => k is BuildingRegistration);
         }
 
         internal static void InvalidateAll()

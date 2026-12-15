@@ -20,7 +20,7 @@ namespace CityPerformance
     internal static class BackgroundSaves
     {
         internal static volatile bool Enabled = true, Faulted;
-        private static bool installed, validated, quitting;
+        private static bool installed, validated, quitting, rloYieldLogged;
         private static int mainThread, validatedRevision, lastCaptureObjects;
         [ThreadStatic] private static Call current;
         private static volatile Job pending;
@@ -90,14 +90,14 @@ namespace CityPerformance
             internal volatile bool Done;
             internal bool Abort, Validate, Matched, OwnsCounter;
             internal string NativeTemp, MetadataPath, Metadata, Error, TempPrefix, Sections;
-            internal int Frame, Day, Objects, Plans, SchemaRevision, CaptureGc0, CaptureGc1, CaptureGc2;
+            internal int Frame, Day, Objects, Plans, SchemaRevision, CaptureGc0, CaptureGc1, CaptureGc2, CacheHits, CachedSubtrees;
             internal long Elements, CaptureBytes, RawBytes, DiskBytes;
             internal double PrepareMs, CaptureMs, MainMs, SerializeMs, CompressMs, CommitMs, WorkerMs;
         }
         internal static void Install()
         {
             if (installed) return;
-            installed = false; Faulted = false; validated = false; mainThread = Thread.CurrentThread.ManagedThreadId;
+            installed = false; Faulted = false; validated = false; rloYieldLogged = false; mainThread = Thread.CurrentThread.ManagedThreadId;
             try
             {
                 if (!Enabled || quitting || !PerformanceMod.Verified)
@@ -183,7 +183,7 @@ namespace CityPerformance
         }
         private static void Capture(object data)
         {
-            if (current?.Eligible == true && Enabled && !Faulted && !quitting && !SaveSerializationGate.Busy && !(bool)jsonField.GetValue(data))
+            if (current?.Eligible == true && Enabled && !Faulted && !quitting && !SaveSerializationGate.Busy && !(bool)jsonField.GetValue(data) && !YieldToRlo())
             {
                 long start = Stopwatch.GetTimestamp();
                 try
@@ -192,9 +192,10 @@ namespace CityPerformance
                     int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
                     var source = (GameInstance)gameField.GetValue(data);
                     SaveDirtyTracker.PrepareCapture(source);
-                    // The first comparison includes cold JIT work. These are abort budgets,
-                    // not frame-time promises; a refused capture adds to the subsequent native save.
-                    var copier = new SaveSnapshotCopy(GameSaveSnapshot.Schema, validated ? 1200 : 2500, SaveDirtyTracker.Cache, lastCaptureObjects);
+                    // The first comparison includes cold JIT work and builds the subtree cache.
+                    // These are abort budgets, not frame-time promises; a refused capture adds to the subsequent native save.
+                    double captureBudgetMs = !validated ? 6000 : (SaveDirtyTracker.Cache.CachedCount == 0 ? 3500 : 1500);
+                    var copier = new SaveSnapshotCopy(GameSaveSnapshot.Schema, captureBudgetMs, SaveDirtyTracker.Cache, lastCaptureObjects);
                     var snapshot = (GameInstance)copier.Copy(source);
                     copier.CommitCache();
                     SaveDirtyTracker.Cache.ClearDirtyFlags();
@@ -204,6 +205,7 @@ namespace CityPerformance
                         NativeTemp = (string)pathField.GetValue(data), Validate = NeedsValidation(GameSaveSnapshot.Schema.Revision), OwnsCounter = true,
                         Frame = UnityEngine.Time.frameCount, Day = snapshot.Day, Objects = copier.Objects,
                         Elements = copier.ElementCount, Plans = GameSaveSnapshot.Schema.PlanCount, SchemaRevision = GameSaveSnapshot.Schema.Revision,
+                        CacheHits = copier.CacheHits, CachedSubtrees = SaveDirtyTracker.Cache.CachedCount,
                         PrepareMs = Ms(start - current.Start), CaptureMs = Ms(Stopwatch.GetTimestamp() - start),
                         CaptureBytes = CaptureAllocatedBytes() - allocated,
                         CaptureGc0 = GC.CollectionCount(0) - gc0, CaptureGc1 = GC.CollectionCount(1) - gc1, CaptureGc2 = GC.CollectionCount(2) - gc2 };
@@ -221,6 +223,19 @@ namespace CityPerformance
                 }
             }
             Invoke(serialize, data);
+        }
+        // Runs after the native save event, where RLO takes its records out.
+        private static bool YieldToRlo()
+        {
+            if (!RloDistrictSave.HoldsSave(out bool audited)) return false;
+            if (!rloYieldLogged)
+            {
+                rloYieldLogged = true;
+                PerformanceMod.Log(audited
+                    ? "AUTOSAVE yields to native saving while Real Life Overhaul's district save holds records; it restores them on the native save line."
+                    : "AUTOSAVE yields to native saving: unaudited Real Life Overhaul district save (" + RloDistrictSave.DirectorType + "." + RloDistrictSave.WaitingProperty + " missing or unreadable); staying native.");
+            }
+            return true;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static long CaptureAllocatedBytes() => GC.GetAllocatedBytesForCurrentThread();
@@ -388,7 +403,8 @@ namespace CityPerformance
                 "AUTOSAVE mode={0}; frame={1}; day={2}; prepare_ms={3:F3}; capture_ms={4:F3}; capture_alloc_bytes={5}; objects={6}; elements={7}; plans={8}; main_call_ms={9:F3}; worker_serialize_ms={10:F3}; worker_compress_ms={11:F3}; commit_ms={12:F3}; worker_elapsed_ms={13:F3}; raw_bytes={14}; compressed_bytes={15}; byte_match={16}; error={17}",
                 job.Validate ? "validation" : "background", job.Frame, job.Day, job.PrepareMs, job.CaptureMs, job.CaptureBytes, job.Objects, job.Elements, job.Plans,
                 job.MainMs, job.SerializeMs, job.CompressMs, job.CommitMs, job.WorkerMs, job.RawBytes, job.DiskBytes, job.Matched, job.Error ?? "none");
-            report += "; capture_gc_gen0=" + job.CaptureGc0 + "; capture_gc_gen1=" + job.CaptureGc1 +
+            report += "; cache_hits=" + job.CacheHits + "; cached_subtrees=" + job.CachedSubtrees +
+                "; capture_gc_gen0=" + job.CaptureGc0 + "; capture_gc_gen1=" + job.CaptureGc1 +
                 "; capture_gc_gen2=" + job.CaptureGc2 + "; capture_sections=" + job.Sections;
             reports.Enqueue(report); while (reports.Count > 32) reports.Dequeue();
             PerformanceMod.Log(report); lock (job.Ready) job.Ready.Dispose();
