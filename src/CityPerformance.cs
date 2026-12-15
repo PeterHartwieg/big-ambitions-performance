@@ -53,6 +53,10 @@ namespace CityPerformance
                 MidnightCleanup.SetDelayMinutes(UnityEngine.PlayerPrefs.GetInt(Key("cleanupminutes"), 5));
             });
             Step("preferences", () => BackgroundSaves.Enabled = Pref("backgroundsaves", 1));
+            Step("preferences", () => PortraitCache.Enabled = Pref("portraitcache", 1));
+            Step("preferences", () => MidnightOptimization.Enabled = Pref("midnightfast", 1));
+            Step("preferences", () => { bool on = Pref("staffingfast", 1); StaffingOptimization.Enabled = on; AlertOptimization.Enabled = on; });
+            Step("preferences", () => SmoothSleepAndLights.Enabled = Pref("smoothsleep", 1));
             Step("quit hooks", () =>
             {
                 Application.quitting -= BackgroundSaves.OnApplicationQuit;
@@ -70,6 +74,11 @@ namespace CityPerformance
             Step("stationary scheduling", () => ZoneScheduling.Install());
             Step("midnight cleanup", () => MidnightCleanup.Install());
             Step("background autosaves", () => BackgroundSaves.Install());
+            Step("portrait cache", () => PortraitCache.Install());
+            Step("midnight optimization", () => MidnightOptimization.Install());
+            Step("alert optimization", () => AlertOptimization.Install());
+            Step("staffing optimization", () => StaffingOptimization.Install());
+            Step("smooth sleep and lights", () => SmoothSleepAndLights.Install());
             Step("tree detail", () => TreeLods.Install());
             Step("Hyperreal discovery", () => HyperrealDiscovery.Initialize());
             Step("Bakery Help", () => BakeryHelp.Initialize());
@@ -129,6 +138,10 @@ namespace CityPerformance
                     .AddToggle("cleanup", "cityperformance:cleanup", true, MidnightCleanup.SetEnabled)
                     .AddSlider("cleanupminutes", "cityperformance:cleanupminutes", 1, 10, 5, MidnightCleanup.SetDelayMinutes, "cityperformance:minutes")
                     .AddToggle("backgroundsaves", "cityperformance:backgroundsaves", true, BackgroundSaves.SetEnabled)
+                    .AddToggle("portraitcache", "cityperformance:portraitcache", true, PortraitCache.SetEnabled)
+                    .AddToggle("midnightfast", "cityperformance:midnightfast", true, MidnightOptimization.SetEnabled)
+                    .AddToggle("staffingfast", "cityperformance:staffingfast", true, x => { StaffingOptimization.SetEnabled(x); AlertOptimization.Enabled = x; })
+                    .AddToggle("smoothsleep", "cityperformance:smoothsleep", true, SmoothSleepAndLights.SetEnabled)
                     .AddToggle("trace", "cityperformance:trace", false, x => FrameTrace.Recording = x)
                     .AddToggle("autoexport", "cityperformance:autoexport", false, x => FrameTrace.AutoExport = x)
                     .AddToggle("details", "cityperformance:details", false, DetailedTrace.SetEnabled)
@@ -214,6 +227,11 @@ namespace CityPerformance
                 startedTicket = expectedTicket;
                 PerformanceMod.Step("midnight cleanup", () => MidnightCleanup.StartCity());
                 PerformanceMod.Step("background autosaves", () => BackgroundSaves.StartCity());
+                PerformanceMod.Step("portrait cache", () => PortraitCache.StartCity());
+                PerformanceMod.Step("midnight optimization", () => MidnightOptimization.StartCity());
+                PerformanceMod.Step("alert optimization", () => AlertOptimization.StartCity());
+                PerformanceMod.Step("staffing optimization", () => StaffingOptimization.StartCity());
+                PerformanceMod.Step("smooth sleep and lights", () => SmoothSleepAndLights.StartCity());
                 PerformanceMod.Step("detailed diagnostics", () => DetailedTrace.StartCity());
                 PerformanceMod.Step("tree detail", () => TreeLods.StartCity());
                 PerformanceMod.Step("Hyperreal discovery", () => HyperrealDiscovery.StartCity());
@@ -233,6 +251,11 @@ namespace CityPerformance
         private static void StopAfterCleanup(bool cancelZones)
         {
             PerformanceMod.Contain("background autosaves", () => BackgroundSaves.Drain());
+            PerformanceMod.Contain("portrait cache", () => PortraitCache.EndCity());
+            PerformanceMod.Contain("midnight optimization", () => MidnightOptimization.EndCity());
+            PerformanceMod.Contain("alert optimization", () => AlertOptimization.EndCity());
+            PerformanceMod.Contain("staffing optimization", () => StaffingOptimization.EndCity());
+            PerformanceMod.Contain("smooth sleep and lights", () => SmoothSleepAndLights.EndCity());
             PerformanceMod.Contain("frame trace", () => FrameTrace.FinishSession("city-or-mod-unload"));
             PerformanceMod.Contain("tree detail", () => TreeLods.EndCity());
             PerformanceMod.Contain("cinematic world", () => CinematicWorld.EndCity(cancelZones == false));
@@ -401,8 +424,8 @@ namespace CityPerformance
         // One slot per per-frame feature tick. A tick that throws is stopped for this session and logged once,
         // so a game update cannot turn one broken feature into an exception every frame.
         // Only load failures stop a slot; game exceptions propagate to Unity exactly as before.
-        private static readonly string[] tickNames = { "tree detail", "cinematic world", "frame trace fixed step", "background autosaves", "Hyperreal discovery", "Bakery Help", "midnight cleanup", "frame trace", "stationary scheduling", "pedestrian refill" };
-        private static readonly bool[] stopped = new bool[10];
+        private static readonly string[] tickNames = { "tree detail", "cinematic world", "frame trace fixed step", "background autosaves", "Hyperreal discovery", "Bakery Help", "midnight cleanup", "frame trace", "stationary scheduling", "pedestrian refill", "staffing optimization", "smooth sleep and lights" };
+        private static readonly bool[] stopped = new bool[12];
         private static readonly Action[] ticks =
         {
             () => TreeLods.Tick(), () => CinematicWorld.Tick(), () => FrameTrace.FixedStep(), () => BackgroundSaves.Tick(),
@@ -410,6 +433,8 @@ namespace CityPerformance
             () => { try { FrameTrace.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { FrameTrace.Recording = false; PerformanceMod.Log("Trace update disabled: " + e); } },
             () => { try { ZoneScheduling.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { ZoneScheduling.Faulted = true; PerformanceMod.Log("Zone scheduler disabled: " + e); } },
             () => { try { Refill.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { Refill.Cancel(); PerformanceMod.Faulted = true; PerformanceMod.Log("Refill disabled: " + e); } },
+            () => { try { StaffingOptimization.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { StaffingOptimization.Faulted = true; PerformanceMod.Log("Staffing tick disabled: " + e); } },
+            () => { try { SmoothSleepAndLights.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { SmoothSleepAndLights.Faulted = true; PerformanceMod.Log("Smooth sleep/lights tick disabled: " + e); } },
         };
         private static void Run(int slot)
         {
@@ -435,6 +460,8 @@ namespace CityPerformance
             Run(8);
             Run(6);
             Run(9);
+            Run(10);
+            Run(11);
             bool recording = PerformanceMod.Diagnostics && Application.isFocused && !LoadScene.isLoading;
             if (!window.Observe(now, recording)) return;
             var frames = window.Frames;

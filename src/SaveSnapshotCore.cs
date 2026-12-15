@@ -9,6 +9,91 @@ using System.Runtime.Serialization;
 
 namespace CityPerformance
 {
+    // Pure, Unity-free reference-identity cache for proven-isolated, unmodified subtrees
+    // (such as untouched BuildingRegistrations). Guarantees byte-for-byte Odin parity by
+    // refusing to cache any subtree with inbound or outbound reference aliases.
+    public sealed class SaveSnapshotCache
+    {
+        private sealed class Identity : IEqualityComparer<object>
+        {
+            public static readonly Identity Instance = new Identity();
+            public new bool Equals(object a, object b) => ReferenceEquals(a, b);
+            public int GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
+        }
+
+        internal sealed class Entry
+        {
+            public object Clone;
+            public int SubtreeObjects;
+            public long SubtreeElements;
+        }
+
+        private readonly Dictionary<object, Entry> entries = new Dictionary<object, Entry>(Identity.Instance);
+        private readonly HashSet<object> dirty = new HashSet<object>(Identity.Instance);
+        private readonly Func<object, bool> eligible;
+
+        public SaveSnapshotCache(Func<object, bool> isEligibleRoot = null)
+        {
+            eligible = isEligibleRoot;
+        }
+
+        public int CachedCount => entries.Count;
+        public long Hits { get; private set; }
+        public long Misses { get; private set; }
+        public long Disqualified { get; private set; }
+
+        public bool IsEligible(object root) => root != null && eligible != null && eligible(root);
+
+        public void MarkDirty(object root)
+        {
+            if (root == null) return;
+            entries.Remove(root);
+            dirty.Add(root);
+        }
+
+        public void InvalidateAll()
+        {
+            entries.Clear();
+            dirty.Clear();
+        }
+
+        public void ClearDirtyFlags()
+        {
+            dirty.Clear();
+        }
+
+        internal bool TryGet(object root, out Entry entry)
+        {
+            if (root == null || dirty.Contains(root) || !entries.TryGetValue(root, out entry))
+            {
+                entry = null;
+                return false;
+            }
+            Hits++;
+            return true;
+        }
+
+        internal void Store(object root, object clone, int subtreeObjects, long subtreeElements)
+        {
+            if (root == null || clone == null || dirty.Contains(root)) return;
+            entries[root] = new Entry { Clone = clone, SubtreeObjects = subtreeObjects, SubtreeElements = subtreeElements };
+            Misses++;
+        }
+
+        internal void RecordDisqualified() => Disqualified++;
+
+        public void Prune(ICollection<object> liveRoots)
+        {
+            if (entries.Count == 0) return;
+            if (liveRoots == null || liveRoots.Count == 0) { entries.Clear(); return; }
+            var keep = new HashSet<object>(liveRoots, Identity.Instance);
+            var dead = new List<object>();
+            foreach (var key in entries.Keys)
+                if (!keep.Contains(key)) dead.Add(key);
+            for (int i = 0; i < dead.Count; i++) entries.Remove(dead[i]);
+        }
+    }
+
     // Main-thread capture only. Plans contain metadata, never live game objects.
     // The caller supplies an audited field policy; unknown records fail before they reach a worker.
     public sealed class SaveSnapshotSchema
@@ -94,16 +179,12 @@ namespace CityPerformance
                     if (Inline(field.FieldType)) continue;
                     if (t == traceRoot) { il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldstr, field.Name); il.Emit(OpCodes.Callvirt, typeof(SaveSnapshotCopy).GetMethod(nameof(SaveSnapshotCopy.BeginSection))); }
                     il.Emit(OpCodes.Ldarg_2); il.Emit(t.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, t);
-                    bool direct = Inline(field.FieldType);
-                    if (!direct) il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldarg_0);
                     il.Emit(OpCodes.Ldarg_1); il.Emit(t.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, t);
                     il.Emit(OpCodes.Ldfld, field);
-                    if (!direct)
-                    {
-                        if (field.FieldType.IsValueType) il.Emit(OpCodes.Box, field.FieldType);
-                        il.Emit(OpCodes.Callvirt, typeof(SaveSnapshotCopy).GetMethod(nameof(SaveSnapshotCopy.Copy)));
-                        il.Emit(OpCodes.Unbox_Any, field.FieldType);
-                    }
+                    if (field.FieldType.IsValueType) il.Emit(OpCodes.Box, field.FieldType);
+                    il.Emit(OpCodes.Callvirt, typeof(SaveSnapshotCopy).GetMethod(nameof(SaveSnapshotCopy.Copy)));
+                    il.Emit(OpCodes.Unbox_Any, field.FieldType);
                     il.Emit(OpCodes.Stfld, field);
                     if (t == traceRoot) { il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Callvirt, typeof(SaveSnapshotCopy).GetMethod(nameof(SaveSnapshotCopy.EndSection))); }
                 }
@@ -144,12 +225,12 @@ namespace CityPerformance
             if (!c.Inline(a.GetType().GetElementType())) for (int i = 0; i < a.Length; i++) b.SetValue(c.Copy(a.GetValue(i)), i);
             return b;
         }
-        private static T Element<T>(SaveSnapshotCopy c, T value) => c.Inline(typeof(T)) ? value : (T)c.Copy(value);
         private static object ListPlan<T>(SaveSnapshotCopy c, object value)
         {
-            var a = (List<T>)value; c.Elements(a.Count);
-            var b = new List<T>(a.Count); c.Remember(a, b);
-            if (c.Inline(typeof(T))) b.AddRange(a); else foreach (var x in a) b.Add((T)c.Copy(x));
+            var a = (List<T>)value; int count = a.Count; c.Elements(count);
+            var b = new List<T>(count); c.Remember(a, b);
+            if (c.Inline(typeof(T))) b.AddRange(a);
+            else for (int i = 0; i < count; i++) b.Add((T)c.Copy(a[i]));
             return b;
         }
         private static void CheckComparer<T>(IEqualityComparer<T> comparer)
@@ -168,25 +249,45 @@ namespace CityPerformance
         {
             var a = (Dictionary<K, V>)value; CheckComparer(a.Comparer); c.Observe(a.Comparer.GetType()); c.Elements(a.Count);
             var b = new Dictionary<K, V>(a.Count, a.Comparer); c.Remember(a, b);
-            foreach (var x in a) b.Add(Element(c, x.Key), Element(c, x.Value)); return b;
+            bool inlineK = c.Inline(typeof(K));
+            bool inlineV = c.Inline(typeof(V));
+            if (inlineK && inlineV)
+                foreach (var x in a) b.Add(x.Key, x.Value);
+            else if (inlineK)
+                foreach (var x in a) b.Add(x.Key, (V)c.Copy(x.Value));
+            else if (inlineV)
+                foreach (var x in a) b.Add((K)c.Copy(x.Key), x.Value);
+            else
+                foreach (var x in a) b.Add((K)c.Copy(x.Key), (V)c.Copy(x.Value));
+            return b;
         }
         private static object SetPlan<T>(SaveSnapshotCopy c, object value)
         {
             var a = (HashSet<T>)value; CheckComparer(a.Comparer); c.Observe(a.Comparer.GetType()); c.Elements(a.Count);
             var b = new HashSet<T>(a.Comparer); c.Remember(a, b);
-            foreach (var x in a) b.Add(Element(c, x)); return b;
+            bool inlineT = c.Inline(typeof(T));
+            if (inlineT) foreach (var x in a) b.Add(x);
+            else foreach (var x in a) b.Add((T)c.Copy(x));
+            return b;
         }
         private static object QueuePlan<T>(SaveSnapshotCopy c, object value)
         {
             var a = (Queue<T>)value; c.Elements(a.Count);
             var b = new Queue<T>(a.Count); c.Remember(a, b);
-            foreach (var x in a) b.Enqueue(Element(c, x)); return b;
+            bool inlineT = c.Inline(typeof(T));
+            if (inlineT) foreach (var x in a) b.Enqueue(x);
+            else foreach (var x in a) b.Enqueue((T)c.Copy(x));
+            return b;
         }
         private static object StackPlan<T>(SaveSnapshotCopy c, object value)
         {
             var a = (Stack<T>)value; c.Elements(a.Count);
             var b = new Stack<T>(a.Count); c.Remember(a, b);
-            var items = a.ToArray(); for (int i = items.Length - 1; i >= 0; i--) b.Push(Element(c, items[i])); return b;
+            var items = a.ToArray();
+            bool inlineT = c.Inline(typeof(T));
+            if (inlineT) for (int i = items.Length - 1; i >= 0; i--) b.Push(items[i]);
+            else for (int i = items.Length - 1; i >= 0; i--) b.Push((T)c.Copy(items[i]));
+            return b;
         }
     }
 
@@ -194,42 +295,177 @@ namespace CityPerformance
     {
         private sealed class Identity : IEqualityComparer<object>
         {
+            public static readonly Identity Instance = new Identity();
             public new bool Equals(object a, object b) => ReferenceEquals(a, b);
             public int GetHashCode(object value) => RuntimeHelpers.GetHashCode(value);
         }
+
+        private sealed class CaptureScope
+        {
+            public int Id;
+            public object Root;
+            public object Clone;
+            public int StartObjects;
+            public long StartElements;
+            public int SubtreeObjects;
+            public long SubtreeElements;
+            public bool Disqualified;
+        }
+
         private readonly SaveSnapshotSchema schema;
-        private readonly Dictionary<object, object> copies = new Dictionary<object, object>(new Identity());
+        private readonly SaveSnapshotCache cache;
+        private readonly Dictionary<object, object> copies;
+        private readonly Dictionary<object, int> ownerScope;
+        private readonly List<CaptureScope> scopes;
         private readonly long deadline;
-        private int depth, visits;
+        private int depth, visits, activeScopeId;
+        private Type lastType;
+        private Func<SaveSnapshotCopy, object, object> lastPlan;
         private string section; private long sectionStart; private int sectionObjects;
         public readonly List<(string Name, double Milliseconds, int Objects)> Sections = new List<(string, double, int)>();
         public int Objects { get; private set; }
         public long ElementCount { get; private set; }
+        public int CacheHits { get; private set; }
+
         public SaveSnapshotCopy(SaveSnapshotSchema schema, double maximumMilliseconds = 250)
-        { this.schema = schema; deadline = Stopwatch.GetTimestamp() + (long)(maximumMilliseconds * Stopwatch.Frequency / 1000); }
+            : this(schema, maximumMilliseconds, null, 0) { }
+
+        public SaveSnapshotCopy(SaveSnapshotSchema schema, double maximumMilliseconds, SaveSnapshotCache cache, int initialCapacity = 0)
+        {
+            this.schema = schema;
+            this.cache = cache;
+            int cap = initialCapacity > 0 ? Math.Min(initialCapacity, 1048576) : 0;
+            copies = cap > 0 ? new Dictionary<object, object>(cap, Identity.Instance) : new Dictionary<object, object>(Identity.Instance);
+            if (cache != null)
+            {
+                ownerScope = new Dictionary<object, int>(Math.Min(Math.Max(cap, 256), 262144), Identity.Instance);
+                scopes = new List<CaptureScope>(64);
+            }
+            deadline = Stopwatch.GetTimestamp() + (long)(maximumMilliseconds * Stopwatch.Frequency / 1000);
+        }
+
         public object Copy(object source)
         {
             if (source == null) return null;
             var type = source.GetType();
+            if (SaveSnapshotSchema.Atomic(type)) { schema.Observe(type); return source; }
+            if (copies.TryGetValue(source, out var existing))
+            {
+                // Cross-scope alias detected: neither scope is an isolated subgraph.
+                if (ownerScope != null)
+                {
+                    if (ownerScope.TryGetValue(source, out int sourceOwner))
+                    {
+                        if (sourceOwner != activeScopeId)
+                        {
+                            if (sourceOwner > 0) scopes[sourceOwner - 1].Disqualified = true;
+                            if (activeScopeId > 0) scopes[activeScopeId - 1].Disqualified = true;
+                        }
+                    }
+                    else if (activeScopeId > 0)
+                    {
+                        // Referenced an object created outside any scope before this scope began.
+                        scopes[activeScopeId - 1].Disqualified = true;
+                    }
+                }
+                return existing;
+            }
             schema.Observe(type);
-            if (SaveSnapshotSchema.Atomic(type)) return source;
-            if (copies.TryGetValue(source, out var existing)) return existing;
             if (schema.Inline(type))
             {
                 // A value behind object/interface is a mutable box. Detach it while
                 // retaining aliases to the same box within this snapshot.
                 var clone = SaveSnapshotSchema.CloneBox(source); Remember(source, clone); return clone;
             }
+
+            // Subtree cache lookup (only at top-level outside nested scopes to guarantee clean isolation).
+            if (cache != null && activeScopeId == 0 && cache.IsEligible(source))
+            {
+                if (cache.TryGet(source, out var cached))
+                {
+                    copies.Add(source, cached.Clone);
+                    Objects += cached.SubtreeObjects;
+                    ElementCount += cached.SubtreeElements;
+                    CacheHits++;
+                    return cached.Clone;
+                }
+                return CopyNewScope(source, type);
+            }
+
             if (++depth > 128) { depth--; throw new NotSupportedException("Snapshot graph depth exceeds 128"); }
             try
             {
                 if (++visits > 2000000 || (visits & 1023) == 0 && Stopwatch.GetTimestamp() > deadline)
                     throw new NotSupportedException("Snapshot capture budget exceeded");
-                return schema.Plan(type)(this, source);
+                return GetPlan(type)(this, source);
             }
             finally { depth--; }
         }
-        internal void Remember(object source, object destination) { Objects++; copies.Add(source, destination); }
+
+        private object CopyNewScope(object source, Type type)
+        {
+            if (++depth > 128) { depth--; throw new NotSupportedException("Snapshot graph depth exceeds 128"); }
+            var scope = new CaptureScope
+            {
+                Id = scopes.Count + 1,
+                Root = source,
+                StartObjects = Objects,
+                StartElements = ElementCount
+            };
+            scopes.Add(scope);
+            activeScopeId = scope.Id;
+            try
+            {
+                if (++visits > 2000000 || (visits & 1023) == 0 && Stopwatch.GetTimestamp() > deadline)
+                    throw new NotSupportedException("Snapshot capture budget exceeded");
+                object clone = GetPlan(type)(this, source);
+                scope.Clone = clone;
+                scope.SubtreeObjects = Objects - scope.StartObjects;
+                scope.SubtreeElements = ElementCount - scope.StartElements;
+                return clone;
+            }
+            finally
+            {
+                activeScopeId = 0;
+                depth--;
+            }
+        }
+
+        // Commits only scopes proven to have zero inbound or outbound external reference aliases
+        // across the entire completed root Copy().
+        public void CommitCache()
+        {
+            if (cache == null || scopes == null || scopes.Count == 0) return;
+            for (int i = 0; i < scopes.Count; i++)
+            {
+                var s = scopes[i];
+                if (s.Clone == null) continue;
+                if (s.Disqualified)
+                {
+                    cache.RecordDisqualified();
+                }
+                else
+                {
+                    cache.Store(s.Root, s.Clone, s.SubtreeObjects, s.SubtreeElements);
+                }
+            }
+        }
+
+        private Func<SaveSnapshotCopy, object, object> GetPlan(Type type)
+        {
+            if (ReferenceEquals(type, lastType)) return lastPlan;
+            var plan = schema.Plan(type);
+            lastType = type;
+            lastPlan = plan;
+            return plan;
+        }
+
+        internal void Remember(object source, object destination)
+        {
+            Objects++;
+            copies.Add(source, destination);
+            if (ownerScope != null && activeScopeId > 0) ownerScope[source] = activeScopeId;
+        }
         internal bool Inline(Type type) => schema.Inline(type);
         internal void Observe(Type type) => schema.Observe(type);
         public void BeginSection(string name) { section = name; sectionStart = Stopwatch.GetTimestamp(); sectionObjects = Objects; }

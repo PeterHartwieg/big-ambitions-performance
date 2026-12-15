@@ -41,7 +41,7 @@ static class VanillaChecks
             (game.GetType("Culling.CullingGroupController", true), "Update", Type.EmptyTypes),
             (Assembly.Load("ExternalPlugins").GetType("GleyTrafficSystem.TrafficManager", true), "FixedUpdate", Type.EmptyTypes),
         };
-        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
+        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
         HashSet<string> PatchedBy()
         {
             var types = new HashSet<string>();
@@ -96,9 +96,10 @@ static class VanillaChecks
             Load(true);
             Check(Clean(), "audited build, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
             var verified = PatchedBy();
-            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
+            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
                 Check(verified.Contains(name), "audited build installs vanilla feature: " + name);
             Check(verified.Contains("BackgroundSaves"), "background autosaves install with the release default on");
+            Check(verified.Contains("SaveDirtyTracker"), "save dirty tracker installs with background saves");
             Check(!verified.Contains("HyperrealDiscovery") && Lines.Any(l => l.Contains("Hyperreal discovery: Hyperreal absent")), "Hyperreal absent: no hook, one plain status line");
             Check(!verified.Contains("BakeryHelp") && Lines.Any(l => l.Contains("Bakery Help: Bakery absent")), "Bakery absent: no hook, one plain status line");
             Check(!(bool)AccessTools.PropertyGetter(Feature("CinematicWorld"), "BridgeConnected").Invoke(null, null), "HART Free Camera absent: bridge not connected, so coverage stays vanilla");

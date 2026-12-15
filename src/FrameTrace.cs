@@ -243,6 +243,11 @@ namespace CityPerformance
             var metadata=new List<string>(capabilities);
             metadata.Add("version=0.4.2; export_reason="+reason+"; session_started_utc="+sessionStartedUtc);
             BackgroundSaves.Describe(metadata);
+            PortraitCache.Describe(metadata);
+            MidnightOptimization.Describe(metadata);
+            AlertOptimization.Describe(metadata);
+            StaffingOptimization.Describe(metadata);
+            SmoothSleepAndLights.Describe(metadata);
             DetailedTrace.Describe(metadata);
             MidnightCleanup.Describe(metadata);
             TreeLods.Describe(metadata);
