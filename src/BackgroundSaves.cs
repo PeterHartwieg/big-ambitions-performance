@@ -138,13 +138,27 @@ namespace CityPerformance
                 PerformanceMod.Log("AUTOSAVE unavailable: " + e.Message);
             }
         }
-        internal static bool Conflict() => guarded == null || guarded.Any(m => m == null || Harmony.GetPatchInfo(m)?.Owners.Any(o => o != PerformanceMod.Id) == true);
+        internal static bool Conflict()
+        {
+            if (guarded == null) return true;
+            SaveHookCompat.ResetBindings();
+            bool hasConflict = false;
+            for (int i = 0; i < guarded.Length; i++)
+            {
+                var m = guarded[i];
+                if (m == null) return true;
+                var info = Harmony.GetPatchInfo(m);
+                if (info != null && SaveHookCompat.CollectForeignConflicts(m, info)) hasConflict = true;
+            }
+            return hasConflict;
+        }
         internal static bool CheckCompatibility()
         {
             try
             {
                 if (!Conflict() && !GameSaveSnapshot.ForeignFormatterOrMultiplayer()) return true;
-                Faulted = true; PerformanceMod.Log("AUTOSAVE disabled: foreign save patch/formatter or multiplayer.");
+                string detail = SaveHookCompat.LastReason ?? GameSaveSnapshot.LastForeignReason ?? "unknown";
+                Faulted = true; PerformanceMod.Log("AUTOSAVE disabled: foreign save patch/formatter or multiplayer (" + detail + ").");
             }
             catch (Exception e)
             { Faulted = true; PerformanceMod.Log("AUTOSAVE compatibility inspection failed; using native saving: " + e.Message); }
@@ -196,7 +210,22 @@ namespace CityPerformance
                     // These are abort budgets, not frame-time promises; a refused capture adds to the subsequent native save.
                     double captureBudgetMs = !validated ? 6000 : (SaveDirtyTracker.Cache.CachedCount == 0 ? 3500 : 1500);
                     var copier = new SaveSnapshotCopy(GameSaveSnapshot.Schema, captureBudgetMs, SaveDirtyTracker.Cache, lastCaptureObjects);
-                    var snapshot = (GameInstance)copier.Copy(source);
+                    GameInstance snapshot;
+                    object ftState = SaveHookCompat.BeforeCapture(source);
+                    Exception captureEx = null;
+                    try
+                    {
+                        snapshot = (GameInstance)copier.Copy(source);
+                    }
+                    catch (Exception ex)
+                    {
+                        captureEx = ex;
+                        throw;
+                    }
+                    finally
+                    {
+                        SaveHookCompat.AfterCapture(source, ftState, captureEx);
+                    }
                     copier.CommitCache();
                     SaveDirtyTracker.Cache.ClearDirtyFlags();
                     lastCaptureObjects = copier.Objects;
@@ -316,28 +345,70 @@ namespace CityPerformance
                     if (!job.Matched) throw new InvalidOperationException("Snapshot/native serialized bytes differ; background saves remain disabled");
                     return;
                 }
-                phase = Stopwatch.GetTimestamp();
-                using (var raw = File.OpenRead(job.TempPrefix + ".raw"))
-                using (var file = new FileStream(job.TempPrefix + ".data-tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                string rawSource = job.TempPrefix + ".raw";
+                bool pcActive = SaveHookCompat.HasPersistentCityCompress;
+                if (pcActive)
                 {
-                    using (var gzip = new GZipStream(file, CompressionLevel.Fastest, true)) raw.CopyTo(gzip);
-                    file.Flush(true); job.DiskBytes = file.Length;
+                    StageRawToNativeTemp(rawSource, job.NativeTemp);
+                    rawSource = job.NativeTemp;
+                }
+                SaveHookCompat.NotifyBridgeSerialize(job.NativeTemp, true, null);
+                phase = Stopwatch.GetTimestamp();
+                bool compressedByPc = false;
+                if (pcActive && SaveHookCompat.TryPersistentCityCompress(job.NativeTemp, job.TempPrefix + ".data-tmp", out bool pcSuccess))
+                {
+                    if (!pcSuccess)
+                        throw new InvalidOperationException("Persistent City save hand-off refused or failed; previous save file preserved");
+                    job.DiskBytes = new FileInfo(job.TempPrefix + ".data-tmp").Length;
+                    compressedByPc = true;
+                }
+                if (!compressedByPc)
+                {
+                    using (var raw = File.OpenRead(rawSource))
+                    using (var file = new FileStream(job.TempPrefix + ".data-tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        using (var gzip = new GZipStream(file, CompressionLevel.Fastest, true)) raw.CopyTo(gzip);
+                        file.Flush(true); job.DiskBytes = file.Length;
+                    }
                 }
                 job.CompressMs = Ms(Stopwatch.GetTimestamp() - phase);
                 phase = Stopwatch.GetTimestamp();
                 File.WriteAllText(job.TempPrefix + ".meta-tmp", job.Metadata);
                 using (var meta = new FileStream(job.TempPrefix + ".meta-tmp", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) meta.Flush(true);
                 SaveFileCommit.Publish(job.TempPrefix + ".data-tmp", job.TempPrefix + ".meta-tmp", destination);
+                SaveHookCompat.NotifyBridgeCompress(job.NativeTemp, destination, true, null);
                 job.CommitMs = Ms(Stopwatch.GetTimestamp() - phase);
             }
-            catch (Exception e) { job.Error = e.ToString(); }
+            catch (Exception e)
+            {
+                job.Error = e.ToString();
+                if (!job.Validate)
+                {
+                    SaveHookCompat.NotifyBridgeSerialize(job.NativeTemp, false, e);
+                    try { SaveHookCompat.NotifyBridgeCompress(job.NativeTemp, (string)outputField.GetValue(data), false, e); } catch { }
+                }
+            }
             finally
             {
                 job.Snapshot = null;
-                if (job.TempPrefix != null) foreach (string ext in new[] { ".raw", ".data-tmp", ".meta-tmp" })
+                if (job.TempPrefix != null) foreach (string ext in new[] { ".raw", ".data-tmp", ".data-tmp.persistentcity-staging", ".meta-tmp" })
                     try { File.Delete(job.TempPrefix + ext); } catch { /* Cleanup cannot hide the save outcome. */ }
                 job.WorkerMs = Ms(Stopwatch.GetTimestamp() - started);
                 job.Done = true;
+            }
+        }
+        private static void StageRawToNativeTemp(string source, string nativeTemp)
+        {
+            string dir = Path.GetDirectoryName(nativeTemp);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            try
+            {
+                if (File.Exists(nativeTemp)) File.Delete(nativeTemp);
+                File.Move(source, nativeTemp);
+            }
+            catch (IOException)
+            {
+                File.Copy(source, nativeTemp, true);
             }
         }
         private static bool HasPendingDistributedWork()

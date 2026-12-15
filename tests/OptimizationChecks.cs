@@ -25,6 +25,7 @@ static class OptimizationChecks
         CheckStaffingCore(check);
         CheckSleepCore(check);
         CheckSaveSnapshotCache(check);
+        CheckSaveHookCompat(check);
     }
 
     private static void CheckPortraitCache(Action<bool, string> check)
@@ -200,5 +201,31 @@ static class OptimizationChecks
         var snap3 = (RootGraph)c3.Copy(root2);
         c3.CommitCache();
         check(cache2.CachedCount == 1 && cache2.Disqualified == 0 && ReferenceEquals(snap3.Subtrees[0].Values, snap3.Subtrees[0].Shared), "intra-scope alias stays eligible and preserves identity");
+    }
+
+    private static void CheckSaveHookCompat(Action<bool, string> check)
+    {
+        // FoodTrucks audited hooks
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "audited FoodTrucks SaveGuard prefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializePrefix", "prefix"), "audited FoodTrucks VehicleTodos prefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializeFinalizer", "finalizer"), "audited FoodTrucks VehicleTodos finalizer allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.TestBridgeCommands", "SerializeFinalizer", "finalizer"), "audited FoodTrucks TestBridge serialize finalizer allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "CompressBinaryData", "FoodTrucks.TestBridgeCommands", "CompressFinalizer", "finalizer"), "audited FoodTrucks TestBridge compress finalizer allowed");
+
+        // PersistentCity audited hooks
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "audited PersistentCity SavePrefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePostfix", "postfix"), "audited PersistentCity SavePostfix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "prefix"), "audited PersistentCity CompressPrefix allowed");
+
+        // Negative cases (must refuse)
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "transpiler"), "transpiler always refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "postfix"), "mismatched patch kind refused for FoodTrucks");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "postfix"), "mismatched patch kind refused for PersistentCity");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "transpiler"), "PersistentCity transpiler refused");
+        check(!SaveHookCompatCore.IsAuditedHook("other.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown Harmony owner refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "OtherMod", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown assembly refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameManager", "Save", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unexpected target method refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.NewHook", "SerializePrefix", "prefix"), "unreviewed FoodTrucks method refused");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "SerializeBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "SerializePrefix", "prefix"), "unreviewed PersistentCity hook refused");
     }
 }

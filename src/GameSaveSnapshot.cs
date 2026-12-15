@@ -97,24 +97,70 @@ namespace CityPerformance
             return FormatterUtilities.GetSerializableMembers(type, policy).Select(m => (m as FieldInfo ??
                 throw new NotSupportedException("Save property requires audit: " + type.FullName + "." + m.Name)).DeAliasField()).ToArray();
         }
+        internal static string LastForeignReason;
         internal static bool ForeignFormatterOrMultiplayer()
         {
+            LastForeignReason = null;
             var odin = typeof(SerializationUtility).Assembly;
-            if (Harmony.GetAllPatchedMethods().Any(method => method.DeclaringType?.Assembly == odin &&
-                Harmony.GetPatchInfo(method)?.Owners.Any(owner => owner != PerformanceMod.Id) == true)) return true;
+            foreach (var method in Harmony.GetAllPatchedMethods())
+            {
+                if (method.DeclaringType?.Assembly != odin) continue;
+                var info = Harmony.GetPatchInfo(method);
+                if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id))
+                {
+                    LastForeignReason = "odin-patch " + method.DeclaringType.FullName + "." + method.Name + " owners=" + string.Join(",", info.Owners);
+                    return true;
+                }
+            }
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (MidnightCleanup.IsMultiplayerAssembly(assembly.GetName().Name)) return true;
+                if (MidnightCleanup.IsMultiplayerAssembly(assembly.GetName().Name))
+                {
+                    LastForeignReason = "multiplayer " + assembly.GetName().Name;
+                    return true;
+                }
                 if (assembly == odin) continue;
-                // Only the exact assembly emitted by the audited Odin emitter can
-                // bypass attribute inspection. Other dynamic assemblies may register
-                // formatters; inspection failures are handled by the caller's guard.
+                // Dynamic assemblies on Mono throw NotSupportedException on GetCustomAttributesData().
+                // Skip Odin's own runtime-emitted assembly and the CLR's anonymous DynamicMethod host,
+                // and fall back to GetCustomAttributes(false) for other dynamic assemblies so any
+                // foreign Odin RegisterFormatter* attribute is still detected.
                 try
                 {
-                    if (assembly.IsDynamic && ReferenceEquals(assembly,
-                        AccessTools.Field(typeof(FormatterEmitter), "runtimeEmittedAssembly")?.GetValue(null))) continue;
+                    if (assembly.IsDynamic)
+                    {
+                        if (ReferenceEquals(assembly, AccessTools.Field(typeof(FormatterEmitter), "runtimeEmittedAssembly")?.GetValue(null)))
+                            continue;
+                        if (string.Equals(assembly.GetName().Name, "Anonymously Hosted DynamicMethods Assembly", StringComparison.Ordinal))
+                            continue;
+                        try
+                        {
+                            foreach (var attribute in assembly.GetCustomAttributesData())
+                                if (attribute.AttributeType.Namespace == "OdinSerializer" && attribute.AttributeType.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
+                                {
+                                    LastForeignReason = "odin-attr " + assembly.GetName().Name + " " + attribute.AttributeType.Name;
+                                    return true;
+                                }
+                        }
+                        catch (NotSupportedException)
+                        {
+                            foreach (var attr in assembly.GetCustomAttributes(false))
+                            {
+                                var t = attr?.GetType();
+                                if (t != null && t.Namespace == "OdinSerializer" && t.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
+                                {
+                                    LastForeignReason = "odin-attr " + assembly.GetName().Name + " " + t.Name;
+                                    return true;
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     foreach (var attribute in assembly.GetCustomAttributesData())
-                        if (attribute.AttributeType.Namespace == "OdinSerializer" && attribute.AttributeType.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal)) return true;
+                        if (attribute.AttributeType.Namespace == "OdinSerializer" && attribute.AttributeType.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
+                        {
+                            LastForeignReason = "odin-attr " + assembly.GetName().Name + " " + attribute.AttributeType.Name;
+                            return true;
+                        }
                 }
                 catch (Exception e) { throw new NotSupportedException("Cannot inspect save formatter registrations in " + assembly.FullName, e); }
             }
