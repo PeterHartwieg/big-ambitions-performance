@@ -139,9 +139,14 @@ namespace CityPerformance
         internal static void Tick()
         {
             if (lightQueue.PendingCount == 0) return;
-            if (UI.Load.LoadScene.isLoading || !Active)
+            if (UI.Load.LoadScene.isLoading || !PerformanceMod.Loaded || !CityEntry.Ready)
             {
                 lightQueue.Clear();
+                return;
+            }
+            if (!Enabled || Faulted)
+            {
+                FlushPendingLights();
                 return;
             }
             drainingLights = true;
@@ -150,7 +155,7 @@ namespace CityPerformance
                 lightQueue.Drain(target =>
                 {
                     var ctrl = target as CityBuildingController;
-                    if (ctrl == null || !ctrl.isActiveAndEnabled) return 0;
+                    if (ctrl == null) return 0;
                     long start = Stopwatch.GetTimestamp();
                     ctrl.UpdateIndoorOutdoorLight();
                     return (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
@@ -159,8 +164,37 @@ namespace CityPerformance
             finally { drainingLights = false; }
         }
 
+        private static void FlushPendingLights()
+        {
+            if (lightQueue.PendingCount == 0) return;
+            if (UI.Load.LoadScene.isLoading || !PerformanceMod.Loaded || !CityEntry.Ready)
+            {
+                lightQueue.Clear();
+                return;
+            }
+            drainingLights = true;
+            try
+            {
+                while (lightQueue.PendingCount > 0)
+                {
+                    lightQueue.Drain(target =>
+                    {
+                        var ctrl = target as CityBuildingController;
+                        if (ctrl != null) ctrl.UpdateIndoorOutdoorLight();
+                        return 0;
+                    });
+                }
+            }
+            finally { drainingLights = false; }
+        }
+
         internal static void StartCity()
         {
+            if (installed && Conflict())
+            {
+                Faulted = true;
+                PerformanceMod.Log("Smooth sleep & hourly lights disabled: late foreign patch detected.");
+            }
             pacer.Reset();
             lightQueue.Clear();
             inMainTick = false;
@@ -179,7 +213,7 @@ namespace CityPerformance
         internal static void SetEnabled(bool value)
         {
             Enabled = value;
-            if (!value) lightQueue.Clear();
+            if (!value) FlushPendingLights();
             PerformanceMod.Log("Smooth sleep & hourly lights requested=" + value + "; installed=" + installed + "; faulted=" + Faulted);
         }
 

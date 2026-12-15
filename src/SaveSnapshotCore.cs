@@ -113,6 +113,7 @@ namespace CityPerformance
         private readonly Type traceRoot;
         private readonly Dictionary<Type, Func<SaveSnapshotCopy, object, object>> plans = new Dictionary<Type, Func<SaveSnapshotCopy, object, object>>();
         private static readonly Func<object, object> shallowCopy = CreateShallowCopy();
+        public static readonly Assembly DynamicMethodHostAssembly = shallowCopy.Method.Module.Assembly;
         private static Func<object, object> CreateShallowCopy()
         {
             var method = new DynamicMethod("SaveSnapshotShallowCopy", typeof(object), new[] { typeof(object) }, typeof(SaveSnapshotSchema), true);
@@ -236,10 +237,10 @@ namespace CityPerformance
         }
         private static object ListPlan<T>(SaveSnapshotCopy c, object value)
         {
-            var a = (List<T>)value; int count = a.Count; c.Elements(count);
-            var b = new List<T>(count); c.Remember(a, b);
+            var a = (List<T>)value; c.Elements(a.Count);
+            var b = new List<T>(a.Count); c.Remember(a, b);
             if (c.Inline(typeof(T))) b.AddRange(a);
-            else for (int i = 0; i < count; i++) b.Add((T)c.Copy(a[i]));
+            else foreach (var x in a) b.Add((T)c.Copy(x));
             return b;
         }
         private static void CheckComparer<T>(IEqualityComparer<T> comparer)

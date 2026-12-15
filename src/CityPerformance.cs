@@ -61,6 +61,8 @@ namespace CityPerformance
                 Application.quitting += BackgroundSaves.OnApplicationQuit;
                 Application.quitting -= FrameTrace.OnApplicationQuit;
                 Application.quitting += FrameTrace.OnApplicationQuit;
+                Application.quitting -= PortraitCache.OnApplicationQuit;
+                Application.quitting += PortraitCache.OnApplicationQuit;
             });
             // Each step is isolated: a game update that breaks one feature must not take the others down,
             // and a missing game type surfaces as one logged exception, not a failed mod load.
@@ -166,6 +168,7 @@ namespace CityPerformance
                         {
                             Application.quitting -= FrameTrace.OnApplicationQuit;
                             Application.quitting -= BackgroundSaves.OnApplicationQuit;
+                            Application.quitting -= PortraitCache.OnApplicationQuit;
                         });
                         try { Harmony.UnpatchAll(Id); } catch (Exception e) { Log("Unpatch failed: " + e); }
                         try { if (modId != null) OptionsService.RemoveModOptions(modId); }
@@ -459,8 +462,8 @@ namespace CityPerformance
         // One slot per per-frame feature tick. A tick that throws is stopped for this session and logged once,
         // so a game update cannot turn one broken feature into an exception every frame.
         // Only load failures stop a slot; game exceptions propagate to Unity exactly as before.
-        private static readonly string[] tickNames = { "tree detail", "cinematic world", "frame trace fixed step", "background autosaves", "Hyperreal discovery", "Bakery Help", "midnight cleanup", "frame trace", "stationary scheduling", "pedestrian refill", "staffing optimization", "smooth sleep and lights" };
-        private static readonly bool[] stopped = new bool[12];
+        private static readonly string[] tickNames = { "tree detail", "cinematic world", "frame trace fixed step", "background autosaves", "Hyperreal discovery", "Bakery Help", "midnight cleanup", "frame trace", "stationary scheduling", "pedestrian refill", "smooth sleep and lights" };
+        private static readonly bool[] stopped = new bool[11];
         private static readonly Action[] ticks =
         {
             () => TreeLods.Tick(), () => CinematicWorld.Tick(), () => FrameTrace.FixedStep(), () => BackgroundSaves.Tick(),
@@ -468,8 +471,7 @@ namespace CityPerformance
             () => { try { FrameTrace.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { FrameTrace.Recording = false; PerformanceMod.Log("Trace update disabled: " + e); } },
             () => { try { ZoneScheduling.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { ZoneScheduling.Faulted = true; PerformanceMod.Log("Zone scheduler disabled: " + e); } },
             () => { try { Refill.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { Refill.Cancel(); PerformanceMod.Faulted = true; PerformanceMod.Log("Refill disabled: " + e); } },
-            () => { try { StaffingOptimization.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { StaffingOptimization.Faulted = true; PerformanceMod.Log("Staffing tick disabled: " + e); } },
-            () => { try { SmoothSleepAndLights.Tick(); } catch (Exception e) when (!PerformanceMod.LoadFailure(e)) { SmoothSleepAndLights.Faulted = true; PerformanceMod.Log("Smooth sleep/lights tick disabled: " + e); } },
+            () => SmoothSleepAndLights.Tick(),
         };
         private static void Run(int slot)
         {
@@ -496,7 +498,6 @@ namespace CityPerformance
             Run(6);
             Run(9);
             Run(10);
-            Run(11);
             bool recording = PerformanceMod.Diagnostics && Application.isFocused && !LoadScene.isLoading;
             if (!window.Observe(now, recording)) return;
             var frames = window.Frames;

@@ -24,9 +24,14 @@ namespace CityPerformance
         private static MethodInfo target;
         private static FieldInfo fInstance, fAppearanceSetter, fCamera, fSetUp, fBgRenderer, fDefaultBg, fWidth, fHeight, fRect, fRt, fShot;
         private static readonly PortraitByteCache byteCache = new PortraitByteCache(16);
-        private static readonly Dictionary<int, string> appliedImageKeys = new Dictionary<int, string>();
+        private static readonly Dictionary<int, (string Key, int SpriteId)> appliedImageKeys = new Dictionary<int, (string, int)>();
         private static readonly HashSet<int> ownedTextureIds = new HashSet<int>();
+        private static readonly HashSet<int> ownedSpriteIds = new HashSet<int>();
+        private static readonly Dictionary<string, long> latestWriteSeq = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         private static readonly object writeLock = new object();
+        private static int cityGeneration;
+        private static long nextWriteSeq;
+        private static int inFlightWrites;
         private static long skippedRenders, freshRenders;
 
         internal static void Install()
@@ -109,11 +114,12 @@ namespace CityPerformance
                     }
                 }
 
-                // Fast path 2: midnight HUD avatar refresh when appearance/age has not changed.
+                // Fast path 2: midnight HUD avatar refresh when appearance/age has not changed and sprite is still ours.
                 if (image != null && onPortraitCreated == null && string.IsNullOrEmpty(savePortraitPath))
                 {
                     int imageId = image.GetInstanceID();
-                    if (image.sprite != null && appliedImageKeys.TryGetValue(imageId, out var applied) && applied == key)
+                    if (image.sprite != null && appliedImageKeys.TryGetValue(imageId, out var applied) &&
+                        applied.Key == key && applied.SpriteId == image.sprite.GetInstanceID())
                     {
                         skippedRenders++;
                         return false;
@@ -183,8 +189,11 @@ namespace CityPerformance
             cam.targetTexture = null;
             setUp.SetActive(false);
 
+            int gen = cityGeneration;
             AsyncGPUReadback.Request(rt, 0, TextureFormat.ARGB32, request =>
             {
+                if (gen != cityGeneration || !Enabled || Faulted || !PerformanceMod.Loaded || !CityEntry.Ready)
+                    return;
                 if (request.hasError)
                 {
                     Debug.LogError("AsyncGPUReadback encountered an error while reading the texture.");
@@ -227,27 +236,35 @@ namespace CityPerformance
 
             if (image.sprite != null)
             {
+                int oldSpriteId = image.sprite.GetInstanceID();
                 var oldTex = image.sprite.texture;
-                UnityEngine.Object.Destroy(image.sprite);
+                if (ownedSpriteIds.Remove(oldSpriteId))
+                    UnityEngine.Object.Destroy(image.sprite);
                 if (oldTex != null && ownedTextureIds.Remove(oldTex.GetInstanceID()))
                     UnityEngine.Object.Destroy(oldTex);
             }
             var rect = (Rect)fRect.GetValue(instance);
             if (rect == default(Rect)) rect = new Rect(0f, 0f, tex.width, tex.height);
             var sprite = Sprite.Create(tex, rect, new Vector2(0.5f, 0.5f));
+            int newSpriteId = sprite.GetInstanceID();
+            ownedSpriteIds.Add(newSpriteId);
             image.sprite = sprite;
-            appliedImageKeys[image.GetInstanceID()] = key;
+            appliedImageKeys[image.GetInstanceID()] = (key, newSpriteId);
             return sprite;
         }
 
         private static void WritePortraitAsync(string path, byte[] jpg)
         {
+            long seq = Interlocked.Increment(ref nextWriteSeq);
+            lock (writeLock) latestWriteSeq[path] = seq;
+            Interlocked.Increment(ref inFlightWrites);
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
                     lock (writeLock)
                     {
+                        if (latestWriteSeq.TryGetValue(path, out long latest) && seq < latest) return;
                         string dir = Path.GetDirectoryName(path);
                         if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
                         File.WriteAllBytes(path, jpg);
@@ -257,7 +274,18 @@ namespace CityPerformance
                 {
                     PerformanceMod.Log("Portrait async write failed: " + e.Message);
                 }
+                finally
+                {
+                    Interlocked.Decrement(ref inFlightWrites);
+                }
             });
+        }
+
+        internal static void FlushWrites(int timeoutMs = 2000)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (Volatile.Read(ref inFlightWrites) > 0 && sw.ElapsedMilliseconds < timeoutMs)
+                Thread.Sleep(5);
         }
 
         private static string ComputeKey(CharacterData data)
@@ -293,20 +321,31 @@ namespace CityPerformance
                 data.strength, data.fatness, elemTokens, blendTokens);
         }
 
+        internal static void OnApplicationQuit()
+        {
+            cityGeneration++;
+            FlushWrites();
+        }
+
         internal static void StartCity()
         {
+            cityGeneration++;
             byteCache.Clear();
             appliedImageKeys.Clear();
-            ownedTextureIds.Clear();
+            lock (writeLock) latestWriteSeq.Clear();
             skippedRenders = 0;
             freshRenders = 0;
         }
 
         internal static void EndCity()
         {
+            cityGeneration++;
+            FlushWrites();
             byteCache.Clear();
             appliedImageKeys.Clear();
             ownedTextureIds.Clear();
+            ownedSpriteIds.Clear();
+            lock (writeLock) latestWriteSeq.Clear();
         }
 
         internal static void SetEnabled(bool value)

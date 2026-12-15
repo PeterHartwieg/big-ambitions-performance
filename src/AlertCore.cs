@@ -43,7 +43,7 @@ namespace CityPerformance
                 case "ba:gameevent_changedbusinessopenstate":
                     return AlertCategoryMask.Building | AlertCategoryMask.Employee;
                 case "ba:gameevent_interiorelementschanged":
-                    return AlertCategoryMask.Building | AlertCategoryMask.Stock;
+                    return AlertCategoryMask.Building | AlertCategoryMask.Stock | AlertCategoryMask.Employee;
                 default:
                     return AlertCategoryMask.All;
             }

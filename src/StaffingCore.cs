@@ -28,6 +28,7 @@ namespace CityPerformance
         private readonly Dictionary<string, List<IndexedShift>>[] byStationDay = new Dictionary<string, List<IndexedShift>>[7];
         private readonly bool[] dayOpen = new bool[7];
         private readonly int[] dayShiftCount = new int[7];
+        private readonly object[] dayShiftList = new object[7];
 
         public BuildingShiftIndex()
         {
@@ -47,14 +48,16 @@ namespace CityPerformance
                 byStationDay[i].Clear();
                 dayOpen[i] = false;
                 dayShiftCount[i] = 0;
+                dayShiftList[i] = null;
             }
         }
 
-        public void SetDayHeader(int dayIndex, bool isOpen, int shiftCount)
+        public void SetDayHeader(int dayIndex, bool isOpen, int shiftCount, object shiftListRef = null)
         {
             if (dayIndex < 0 || dayIndex >= 7) return;
             dayOpen[dayIndex] = isOpen;
             dayShiftCount[dayIndex] = shiftCount;
+            dayShiftList[dayIndex] = shiftListRef;
         }
 
         public void AddShift(int dayIndex, IndexedShift shift)
@@ -89,10 +92,10 @@ namespace CityPerformance
             }
         }
 
-        public bool MatchesDayHeader(int dayIndex, bool isOpen, int shiftCount)
+        public bool MatchesDayHeader(int dayIndex, bool isOpen, int shiftCount, object shiftListRef = null)
         {
             if (dayIndex < 0 || dayIndex >= 7) return false;
-            return dayOpen[dayIndex] == isOpen && dayShiftCount[dayIndex] == shiftCount;
+            return dayOpen[dayIndex] == isOpen && dayShiftCount[dayIndex] == shiftCount && ReferenceEquals(dayShiftList[dayIndex], shiftListRef);
         }
 
         public bool HasAnyShift(string employeeId)

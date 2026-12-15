@@ -135,54 +135,22 @@ static class RoundtripChecks
                 copierType.GetMethod("Copy").Invoke(next, new[] { instance });
                 Console.WriteLine($"WARM capture_ms={timer.Elapsed.TotalMilliseconds:F3}");
             }
-            // Test subtree snapshot cache (BuildingRegistration + historical FinancialSummary) with exact byte parity.
-            var cacheType = mod.GetType("CityPerformance.SaveSnapshotCache", true);
+            // Verify full uncached snapshot copy parity after mutating a real BuildingRegistration field (BusinessName).
             var bldgType = game.GetType("BuildingRegistration", true);
-            var finType = game.GetType("Entities.FinancialSummary", true);
-            var dayProp = game.GetType("GameInstance").GetField("Day");
-            var finDayField = finType.GetField("Day") ?? finType.GetField("day");
-            int currentDay = dayProp != null ? Convert.ToInt32(dayProp.GetValue(instance)) : 0;
-            Func<object, bool> eligible = obj =>
-            {
-                if (obj == null) return false;
-                if (bldgType.IsInstanceOfType(obj)) return true;
-                if (finType.IsInstanceOfType(obj) && finDayField != null)
-                    return Convert.ToInt32(finDayField.GetValue(obj)) < currentDay;
-                return false;
-            };
-            var snapCache = Activator.CreateInstance(cacheType, eligible);
-            int objHint = (int)copierType.GetProperty("Objects").GetValue(copier);
-            var expectedMutated = Bytes(instance);
-            var cached1 = Activator.CreateInstance(copierType, schema, 5000d, snapCache, objHint);
-            timer.Restart();
-            var snapC1 = copierType.GetMethod("Copy").Invoke(cached1, new[] { instance });
-            double coldCacheMs = timer.Elapsed.TotalMilliseconds;
-            copierType.GetMethod("CommitCache").Invoke(cached1, null);
-            if (!Bytes(snapC1).SequenceEqual(expectedMutated)) throw new Exception("Cached cold snapshot byte mismatch");
-            var cached2 = Activator.CreateInstance(copierType, schema, 5000d, snapCache, objHint);
-            timer.Restart();
-            var snapC2 = copierType.GetMethod("Copy").Invoke(cached2, new[] { instance });
-            double warmCacheMs = timer.Elapsed.TotalMilliseconds;
-            int cacheHits2 = (int)copierType.GetProperty("CacheHits").GetValue(cached2);
-            if (!Bytes(snapC2).SequenceEqual(expectedMutated)) throw new Exception("Cached warm snapshot byte mismatch");
-            // Dirty one building registration, mutate it, and verify exact updated parity.
             var bldgs = (System.Collections.IList)game.GetType("GameInstance").GetField("BuildingRegistrations").GetValue(instance);
-            double dirtyCacheMs = 0; int cacheHits3 = 0;
             if (bldgs != null && bldgs.Count > 0)
             {
-                var targetBldg = bldgs[0];
-                var nameField = bldgType.GetField("Name");
-                if (nameField != null) nameField.SetValue(targetBldg, "CP-Dirty-Check");
-                cacheType.GetMethod("MarkDirty").Invoke(snapCache, new[] { targetBldg });
-                var expectedAfterDirty = Bytes(instance);
-                var cached3 = Activator.CreateInstance(copierType, schema, 5000d, snapCache, objHint);
-                timer.Restart();
-                var snapC3 = copierType.GetMethod("Copy").Invoke(cached3, new[] { instance });
-                dirtyCacheMs = timer.Elapsed.TotalMilliseconds;
-                cacheHits3 = (int)copierType.GetProperty("CacheHits").GetValue(cached3);
-                if (!Bytes(snapC3).SequenceEqual(expectedAfterDirty)) throw new Exception("Cached dirty-building snapshot byte mismatch");
+                var bizNameField = bldgType.GetField("BusinessName") ?? throw new Exception("BuildingRegistration.BusinessName field not found");
+                var finType = game.GetType("Entities.FinancialSummary", true);
+                if (finType.GetField("dayNumber") == null) throw new Exception("FinancialSummary.dayNumber field not found");
+                var beforeMut = Bytes(instance);
+                bizNameField.SetValue(bldgs[0], "CP-Mutation-Check");
+                var afterMut = Bytes(instance);
+                if (beforeMut.SequenceEqual(afterMut)) throw new Exception("BuildingRegistration.BusinessName mutation did not change serialized bytes");
+                var freshCopier = Activator.CreateInstance(copierType, schema, 5000d);
+                var freshSnap = copierType.GetMethod("Copy").Invoke(freshCopier, new[] { instance });
+                if (!Bytes(freshSnap).SequenceEqual(afterMut)) throw new Exception("Fresh snapshot byte mismatch after BuildingRegistration mutation");
             }
-            Console.WriteLine($"CACHED cold_ms={coldCacheMs:F3} warm_ms={warmCacheMs:F3} dirty1_ms={dirtyCacheMs:F3} cached_subtrees={cacheType.GetProperty("CachedCount").GetValue(snapCache)} disqualified={cacheType.GetProperty("Disqualified").GetValue(snapCache)} hits_warm={cacheHits2} hits_dirty1={cacheHits3} exact_bytes=true");
             Console.WriteLine($"PASS fixture={Path.GetFileName(fixture)} uncompressed_bytes={baseline.Length} capture_ms={capture:F3} capture_alloc_bytes={allocated} worker_serialize_ms={worker:F3} objects={copierType.GetProperty("Objects").GetValue(copier)} elements={copierType.GetProperty("ElementCount").GetValue(copier)} exact_bytes=true reload=true native_loader=true isolated=true (offline .NET; not Unity frame timing)");
         }
         AccessTools.Field(adapter, "warmed").GetValue(null).GetType().GetMethod("Clear").Invoke(AccessTools.Field(adapter, "warmed").GetValue(null), null);

@@ -120,41 +120,16 @@ namespace CityPerformance
                     return true;
                 }
                 if (assembly == odin) continue;
-                // Dynamic assemblies on Mono throw NotSupportedException on GetCustomAttributesData().
-                // Skip Odin's own runtime-emitted assembly and the CLR's anonymous DynamicMethod host,
-                // and fall back to GetCustomAttributes(false) for other dynamic assemblies so any
-                // foreign Odin RegisterFormatter* attribute is still detected.
+                // Only the exact runtime assembly emitted by the audited Odin emitter and the
+                // runtime's exact anonymous DynamicMethod host assembly (verified by reference
+                // identity, not simple name) can bypass GetCustomAttributesData(). Other dynamic
+                // assemblies are inspected via GetCustomAttributesData() and fail closed if unreadable.
                 try
                 {
-                    if (assembly.IsDynamic)
-                    {
-                        if (ReferenceEquals(assembly, AccessTools.Field(typeof(FormatterEmitter), "runtimeEmittedAssembly")?.GetValue(null)))
-                            continue;
-                        if (string.Equals(assembly.GetName().Name, "Anonymously Hosted DynamicMethods Assembly", StringComparison.Ordinal))
-                            continue;
-                        try
-                        {
-                            foreach (var attribute in assembly.GetCustomAttributesData())
-                                if (attribute.AttributeType.Namespace == "OdinSerializer" && attribute.AttributeType.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
-                                {
-                                    LastForeignReason = "odin-attr " + assembly.GetName().Name + " " + attribute.AttributeType.Name;
-                                    return true;
-                                }
-                        }
-                        catch (NotSupportedException)
-                        {
-                            foreach (var attr in assembly.GetCustomAttributes(false))
-                            {
-                                var t = attr?.GetType();
-                                if (t != null && t.Namespace == "OdinSerializer" && t.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
-                                {
-                                    LastForeignReason = "odin-attr " + assembly.GetName().Name + " " + t.Name;
-                                    return true;
-                                }
-                            }
-                        }
+                    if (assembly.IsDynamic &&
+                        (ReferenceEquals(assembly, AccessTools.Field(typeof(FormatterEmitter), "runtimeEmittedAssembly")?.GetValue(null)) ||
+                         ReferenceEquals(assembly, SaveSnapshotSchema.DynamicMethodHostAssembly)))
                         continue;
-                    }
                     foreach (var attribute in assembly.GetCustomAttributesData())
                         if (attribute.AttributeType.Namespace == "OdinSerializer" && attribute.AttributeType.Name.StartsWith("RegisterFormatter", StringComparison.Ordinal))
                         {

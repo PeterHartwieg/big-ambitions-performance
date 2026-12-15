@@ -25,7 +25,7 @@ namespace CityPerformance
         private static MethodInfo mSort, mUpdateTask, mLateUpdate, mCheckTasks, mGetHrPlan;
         private static FieldInfo fTasksGroup, fUnsorted, fGameEventsLastFrame, fForceCheck;
         private static readonly Dictionary<string, TodoTask> taskById = new Dictionary<string, TodoTask>(StringComparer.Ordinal);
-        private static readonly Dictionary<string, HrManagerPlan> hrPlanById = new Dictionary<string, HrManagerPlan>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, (HrManagerPlan Plan, int Slot)> hrPlanById = new Dictionary<string, (HrManagerPlan, int)>(StringComparer.Ordinal);
         private static List<HrManagerPlan> hrPlanSource;
         private static int hrPlanCount = -1;
         private static AlertCategoryMask activeEventMask = AlertCategoryMask.All;
@@ -113,10 +113,13 @@ namespace CityPerformance
                     var t = tasks[i];
                     if (t != null && t.id != null) taskById[t.id] = t;
                 }
+                for (int i = 0; i < elements.Count; i++)
+                    if (!taskById.ContainsKey(elements[i].name)) return true;
 
                 Comparison<Transform> comparison = (a, b) =>
                 {
-                    if (!taskById.TryGetValue(a.name, out var ta) || !taskById.TryGetValue(b.name, out var tb)) return 0;
+                    var ta = taskById[a.name];
+                    var tb = taskById[b.name];
                     int scoreA = (int)ta.priority * 100 + ta.priorityOffset;
                     int scoreB = (int)tb.priority * 100 + tb.priorityOffset;
                     int cmp = scoreB.CompareTo(scoreA);
@@ -214,16 +217,19 @@ namespace CityPerformance
                     return false;
                 }
 
-                // When only a small subset of tasks is relevant (e.g. Money or Employee), run the exact
-                // completion checks for only those tasks instead of scanning all 200+ stock/employee alerts.
                 var subset = new List<TodoTask>();
                 for (int i = 0; i < tasks.Count; i++)
                 {
                     var t = tasks[i];
-                    if ((CategoryFor(t.type) & activeEventMask) != 0) subset.Add(t);
+                    if ((CategoryFor(t.type) & activeEventMask) != 0)
+                    {
+                        if (!IsHandledTaskType(t.type)) return true;
+                        subset.Add(t);
+                    }
                 }
                 if (subset.Count == tasks.Count) return true;
 
+                subset.Sort((a, b) => Comparer<Address>.Default.Compare(a.address, b.address));
                 checksSkipped += tasks.Count - subset.Count;
                 for (int i = 0; i < subset.Count; i++) EvaluateSingleTask(__instance, subset[i]);
                 return false;
@@ -264,6 +270,29 @@ namespace CityPerformance
                     return AlertCategoryMask.PlayerNeed;
                 default:
                     return AlertCategoryMask.All;
+            }
+        }
+
+        private static bool IsHandledTaskType(TodoTaskType type)
+        {
+            switch (type)
+            {
+                case TodoTaskType.LowStock:
+                case TodoTaskType.EmptyStock:
+                case TodoTaskType.MissingRequiredItem:
+                case TodoTaskType.MissingRequiredItemCount:
+                case TodoTaskType.MissingSchedule:
+                case TodoTaskType.MissingEmployee:
+                case TodoTaskType.NoProducers:
+                case TodoTaskType.DirtyFloors:
+                case TodoTaskType.EmployeeUnassigned:
+                case TodoTaskType.TheaterHasNoActors:
+                case TodoTaskType.EmployeeIdle:
+                case TodoTaskType.BusinessTemporarilyClosed:
+                case TodoTaskType.UnpaidLicensingFees:
+                    return true;
+                default:
+                    return false;
             }
         }
 
@@ -340,35 +369,30 @@ namespace CityPerformance
             {
                 var plans = SaveGameManager.Current?.hrManagerPlans;
                 if (plans == null) return true;
-                if (!ReferenceEquals(hrPlanSource, plans) || hrPlanCount != plans.Count)
-                {
-                    hrPlanById.Clear();
-                    for (int i = 0; i < plans.Count; i++)
-                    {
-                        var p = plans[i];
-                        if (p != null && p.id != null) hrPlanById[p.id] = p;
-                    }
-                    hrPlanSource = plans;
-                    hrPlanCount = plans.Count;
-                }
-                if (hrPlanById.TryGetValue(planId, out var found))
+                if (ReferenceEquals(hrPlanSource, plans) && hrPlanCount == plans.Count &&
+                    hrPlanById.TryGetValue(planId, out var entry) &&
+                    entry.Slot < plans.Count && ReferenceEquals(plans[entry.Slot], entry.Plan) &&
+                    entry.Plan != null && entry.Plan.id == planId)
                 {
                     hrLookupsIndexed++;
-                    __result = found;
+                    __result = entry.Plan;
                     return false;
                 }
-                // Verify miss against live list in case an item was swapped at identical count.
+                hrPlanById.Clear();
+                HrManagerPlan found = null;
                 for (int i = 0; i < plans.Count; i++)
                 {
-                    if (plans[i] != null && plans[i].id == planId)
+                    var p = plans[i];
+                    if (p != null && p.id != null)
                     {
-                        hrPlanById[planId] = plans[i];
-                        __result = plans[i];
-                        return false;
+                        hrPlanById[p.id] = (p, i);
+                        if (p.id == planId) found = p;
                     }
                 }
+                hrPlanSource = plans;
+                hrPlanCount = plans.Count;
                 hrLookupsIndexed++;
-                __result = null;
+                __result = found;
                 return false;
             }
             catch (Exception e)
@@ -381,6 +405,11 @@ namespace CityPerformance
 
         internal static void StartCity()
         {
+            if (installed && Conflict())
+            {
+                Faulted = true;
+                PerformanceMod.Log("Alert optimization disabled: late foreign patch detected.");
+            }
             taskById.Clear();
             hrPlanById.Clear();
             hrPlanSource = null;

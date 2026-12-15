@@ -53,6 +53,7 @@ static class OptimizationChecks
         check(AlertCore.CategoriesForEvent("ba:gameevent_moneychange") == AlertCategoryMask.Money, "money event maps to Money");
         check(AlertCore.CategoriesForEvent("ba:gameevent_cleanedfloor") == AlertCategoryMask.Cleanliness, "cleanedfloor maps to Cleanliness");
         check(AlertCore.CategoriesForEvent("ba:gameevent_employeeassigned") == AlertCategoryMask.Employee, "employeeassigned maps to Employee");
+        check(AlertCore.CategoriesForEvent("ba:gameevent_interiorelementschanged") == (AlertCategoryMask.Building | AlertCategoryMask.Stock | AlertCategoryMask.Employee), "interiorelementschanged includes Employee");
         check(AlertCore.CategoriesForEvent("ba:gameevent_unknown_custom") == AlertCategoryMask.All, "unknown event falls back to All");
         check(AlertCore.CategoriesForEvent("") == AlertCategoryMask.All, "empty event falls back to All");
         check(AlertCore.CategoriesForEvents(new[] { "ba:gameevent_moneychange", "ba:gameevent_cleanedfloor" }, false) == (AlertCategoryMask.Money | AlertCategoryMask.Cleanliness), "event list combines masks");
@@ -103,8 +104,10 @@ static class OptimizationChecks
     private static void CheckStaffingCore(Action<bool, string> check)
     {
         var idx = new BuildingShiftIndex();
+        var listRef0 = new object();
+        var listRef0Replaced = new object();
         idx.BeginRebuild();
-        idx.SetDayHeader(0, true, 2);
+        idx.SetDayHeader(0, true, 2, listRef0);
         idx.SetDayHeader(1, false, 1);
         var shift1 = new object();
         var shift2 = new object();
@@ -113,7 +116,7 @@ static class OptimizationChecks
         idx.AddShift(0, new IndexedShift { StartHour = 16, EndHour = 20, EmployeeId = "e1", StationId = "st2", ShiftType = 1, RawShift = shift2 });
         idx.AddShift(1, new IndexedShift { StartHour = 9, EndHour = 17, EmployeeId = "e1", StationId = "st1", ShiftType = 0, RawShift = shiftClosed });
 
-        check(idx.MatchesDayHeader(0, true, 2) && !idx.MatchesDayHeader(0, true, 3) && idx.MatchesDayHeader(1, false, 1), "day header validation detects changes");
+        check(idx.MatchesDayHeader(0, true, 2, listRef0) && !idx.MatchesDayHeader(0, true, 3, listRef0) && !idx.MatchesDayHeader(0, true, 2, listRef0Replaced) && idx.MatchesDayHeader(1, false, 1), "day header validation detects count and list-reference changes");
         check(idx.HasAnyShift("e1") && !idx.HasAnyShift("e2"), "HasAnyShift reflects indexed shifts");
         check(idx.GetFirstStationId("e1") == "st1" && idx.GetFirstStationId("e2") == null, "GetFirstStationId returns first station");
         check(idx.GetOpenDayHours(0, "e1") == 12 && idx.GetOpenDayHours(1, "e1") == 0, "open-day hours sum only open days");
@@ -205,27 +208,41 @@ static class OptimizationChecks
 
     private static void CheckSaveHookCompat(Action<bool, string> check)
     {
-        // FoodTrucks audited hooks
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "audited FoodTrucks SaveGuard prefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializePrefix", "prefix"), "audited FoodTrucks VehicleTodos prefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializeFinalizer", "finalizer"), "audited FoodTrucks VehicleTodos finalizer allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.TestBridgeCommands", "SerializeFinalizer", "finalizer"), "audited FoodTrucks TestBridge serialize finalizer allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "CompressBinaryData", "FoodTrucks.TestBridgeCommands", "CompressFinalizer", "finalizer"), "audited FoodTrucks TestBridge compress finalizer allowed");
+        const string ftSha = SaveHookCompatCore.AuditedFoodTrucksSha256;
+        const string pcSha = SaveHookCompatCore.AuditedPersistentCitySha256;
+        const string badSha = "0000000000000000000000000000000000000000000000000000000000000000";
 
-        // PersistentCity audited hooks
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "audited PersistentCity SavePrefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePostfix", "postfix"), "audited PersistentCity SavePostfix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "prefix"), "audited PersistentCity CompressPrefix allowed");
+        // FoodTrucks audited hooks with exact SHA-256
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "audited FoodTrucks SaveGuard prefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializePrefix", "prefix"), "audited FoodTrucks VehicleTodos prefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializeFinalizer", "finalizer"), "audited FoodTrucks VehicleTodos finalizer allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.TestBridgeCommands", "SerializeFinalizer", "finalizer"), "audited FoodTrucks TestBridge serialize finalizer allowed");
+        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "CompressBinaryData", "FoodTrucks.TestBridgeCommands", "CompressFinalizer", "finalizer"), "audited FoodTrucks TestBridge compress finalizer allowed");
+
+        // PersistentCity audited hooks with exact SHA-256
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "audited PersistentCity SavePrefix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePostfix", "postfix"), "audited PersistentCity SavePostfix allowed");
+        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "prefix"), "audited PersistentCity CompressPrefix allowed");
 
         // Negative cases (must refuse)
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "transpiler"), "transpiler always refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "postfix"), "mismatched patch kind refused for FoodTrucks");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "postfix"), "mismatched patch kind refused for PersistentCity");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "transpiler"), "PersistentCity transpiler refused");
-        check(!SaveHookCompatCore.IsAuditedHook("other.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown Harmony owner refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "OtherMod", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown assembly refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameManager", "Save", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unexpected target method refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.NewHook", "SerializePrefix", "prefix"), "unreviewed FoodTrucks method refused");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", "SaveGameSerializationHelper", "SerializeBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "SerializePrefix", "prefix"), "unreviewed PersistentCity hook refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", badSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unaudited FoodTrucks SHA-256 refused");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", badSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "unaudited PersistentCity SHA-256 refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", null, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "missing SHA-256 refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "transpiler"), "transpiler always refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "innerprefix"), "innerprefix always refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "postfix"), "mismatched patch kind refused for FoodTrucks");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "postfix"), "mismatched patch kind refused for PersistentCity");
+        check(!SaveHookCompatCore.IsAuditedHook("other.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown Harmony owner refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "OtherMod", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown assembly refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameManager", "Save", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unexpected target method refused");
+        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.NewHook", "SerializePrefix", "prefix"), "unreviewed FoodTrucks method refused");
+        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameSerializationHelper", "SerializeBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "SerializePrefix", "prefix"), "unreviewed PersistentCity hook refused");
+
+        // Complete hook group validation
+        check(SaveHookCompatCore.ValidateHookGroups(false, false, false, false, false, false, out _), "empty hook groups allowed");
+        check(SaveHookCompatCore.ValidateHookGroups(true, true, true, true, true, true, out _), "complete FoodTrucks and PersistentCity groups allowed");
+        check(!SaveHookCompatCore.ValidateHookGroups(true, false, true, false, false, false, out _), "partial VehicleTodos pair refused");
+        check(!SaveHookCompatCore.ValidateHookGroups(true, true, false, false, false, false, out _), "mismatched VehicleTodos state type refused");
+        check(!SaveHookCompatCore.ValidateHookGroups(false, false, false, true, true, false, out _), "partial PersistentCity group refused");
     }
 }

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
 using BigAmbitions.DayNightCycle;
 using BigAmbitions.Items;
 using Entities;
@@ -15,21 +14,19 @@ using UnityEngine;
 
 namespace CityPerformance
 {
-    // Eliminates O(B*T) midnight financial summaries, 1,500x midnight money-event/audio storms,
-    // repeated Addressable logo checks in AdManager.RunDaily, O(Items*Buildings) factory export scans
-    // and market-event LINQ allocations in ProductMarketHelper.UpdateMarketDemands,
-    // and decouples 23:00 business simulation from the 23:00 midnight autosave frame.
+    // Eliminates O(B*T) midnight financial summaries, repeated Topbar money-UI animations during wages,
+    // repeated Addressable logo checks in AdManager.RunDaily, and O(Items*Buildings) factory export scans
+    // and market-event LINQ allocations in ProductMarketHelper.UpdateMarketDemands.
     internal static class MidnightOptimization
     {
         internal static volatile bool Enabled = true, Faulted;
         private static bool installed;
+        private static bool financialEnabled, moneyUiEnabled, adLogoEnabled, marketEnabled;
         private static MethodInfo mCreateSummary, mCreateBizStatement, mPayWages, mBizRunDaily;
-        private static MethodInfo mTopbarAddTx, mUiSoundPlay, mGameEventInvoke, mReduceTxQueue;
+        private static MethodInfo mTopbarAddTx, mReduceTxQueue;
         private static MethodInfo mAdHasLogoKey;
         private static MethodInfo mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport;
-        private static MethodInfo mBizSimRunHourly;
         private static MethodInfo mGetBizSales, mGetBizPurchases;
-        private static FieldInfo fBizSimWork;
 
         private static readonly MoneyBatchScope moneyBatch = new MoneyBatchScope();
         private static readonly BusinessExpenseIndex<Address> expenseIndex = new BusinessExpenseIndex<Address>();
@@ -42,12 +39,13 @@ namespace CityPerformance
         private static bool marketIndexActive;
         private static GameInstance marketIndexGame;
         private static bool flushingMoneyBatch;
-        private static long adCacheHits, financialIndexed, marketBatches, moneyEventsCoalesced;
+        private static long adCacheHits, financialIndexed, marketBatches, topbarBatchesCoalesced;
 
         internal static void Install()
         {
             installed = false;
             Faulted = false;
+            financialEnabled = moneyUiEnabled = adLogoEnabled = marketEnabled = false;
             try
             {
                 if (!PerformanceMod.Verified)
@@ -62,21 +60,17 @@ namespace CityPerformance
                 mPayWages = AccessTools.DeclaredMethod(typeof(EmployeeHelper), "PayDailyWages", Type.EmptyTypes);
                 mBizRunDaily = AccessTools.DeclaredMethod(typeof(BusinessHelper), "RunDaily", Type.EmptyTypes);
                 mTopbarAddTx = AccessTools.DeclaredMethod(typeof(Topbar), "AddMoneyTransaction", new[] { typeof(float) });
-                mUiSoundPlay = AccessTools.DeclaredMethod(typeof(UiSoundHelper), "Play", new[] { typeof(UiSound), typeof(bool) });
-                mGameEventInvoke = AccessTools.DeclaredMethod(typeof(GameEvent), "Invoke", new[] { typeof(string) });
                 mReduceTxQueue = AccessTools.DeclaredMethod(typeof(GameManager), "ReduceTransactionQueue", Type.EmptyTypes);
                 mAdHasLogoKey = AccessTools.DeclaredMethod(typeof(AdManager), "HasLogoKey", new[] { typeof(string) });
                 mUpdateMarketDemands = AccessTools.DeclaredMethod(typeof(ProductMarketHelper), "UpdateMarketDemands", new[] { typeof(GameInstance) });
                 mGetMarketEntry = AccessTools.DeclaredMethod(typeof(ProductMarketHelper), "GetProductMarketEntry", new[] { typeof(string), typeof(GameInstance) });
                 mCalcDemand = AccessTools.DeclaredMethod(typeof(ProductMarketHelper), "CalculateDemand", new[] { typeof(GameInstance), typeof(Item), typeof(string), typeof(int) });
                 mGetWeeklyExport = AccessTools.DeclaredMethod(typeof(ProductMarketHelper), "GetAmountExportedThisWeek", new[] { typeof(string) });
-                mBizSimRunHourly = AccessTools.DeclaredMethod(typeof(BusinessSimulatorHelper), "RunHourly", Type.EmptyTypes);
-                fBizSimWork = AccessTools.Field(typeof(BusinessSimulatorHelper), "Work");
 
                 var allMethods = new[] { mCreateSummary, mCreateBizStatement, mGetBizSales, mGetBizPurchases, mPayWages, mBizRunDaily,
-                    mTopbarAddTx, mUiSoundPlay, mGameEventInvoke, mReduceTxQueue, mAdHasLogoKey,
-                    mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport, mBizSimRunHourly };
-                if (allMethods.Any(m => m == null) || fBizSimWork == null)
+                    mTopbarAddTx, mReduceTxQueue, mAdHasLogoKey,
+                    mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport };
+                if (allMethods.Any(m => m == null))
                 {
                     PerformanceMod.Log("Not active: midnight optimization (game method signatures changed).");
                     return;
@@ -94,7 +88,7 @@ namespace CityPerformance
                 PerformanceMod.Harmony.Patch(mCreateBizStatement,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(CreateBizStatementPrefix)));
 
-                // Coalesced midnight wages & business daily money/UI/audio/event storm
+                // Coalesced midnight Topbar UI delta animations (gameplay money events and audio remain native)
                 PerformanceMod.Harmony.Patch(mPayWages,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(EnterMoneyBatch)),
                     finalizer: new HarmonyMethod(typeof(MidnightOptimization), nameof(ExitMoneyBatch)));
@@ -103,10 +97,6 @@ namespace CityPerformance
                     finalizer: new HarmonyMethod(typeof(MidnightOptimization), nameof(ExitMoneyBatch)));
                 PerformanceMod.Harmony.Patch(mTopbarAddTx,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(TopbarAddTxPrefix)));
-                PerformanceMod.Harmony.Patch(mUiSoundPlay,
-                    prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(UiSoundPlayPrefix)));
-                PerformanceMod.Harmony.Patch(mGameEventInvoke,
-                    prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(GameEventInvokePrefix)));
                 PerformanceMod.Harmony.Patch(mReduceTxQueue,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(ReduceTxQueuePrefix)));
 
@@ -125,13 +115,9 @@ namespace CityPerformance
                 PerformanceMod.Harmony.Patch(mGetWeeklyExport,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(GetWeeklyExportPrefix)));
 
-                // 23:00 BusinessSimulatorHelper decoupling (validate transpiler shape first)
-                RewriteBizSimRunHourly(DetailedTrace.Instructions(mBizSimRunHourly)).ToArray();
-                PerformanceMod.Harmony.Patch(mBizSimRunHourly,
-                    transpiler: new HarmonyMethod(typeof(MidnightOptimization), nameof(RewriteBizSimRunHourly)));
-
+                financialEnabled = moneyUiEnabled = adLogoEnabled = marketEnabled = true;
                 installed = true;
-                PerformanceMod.Log("Active: midnight O(B+T) financial summary, coalesced wage events, AdManager logo cache, indexed market demand, and 23:00 sim decoupling; defaults on.");
+                PerformanceMod.Log("Active: midnight O(B+T) financial summary, batched Topbar money UI, AdManager logo cache, and indexed market demand; defaults on.");
             }
             catch (Exception e)
             {
@@ -140,16 +126,32 @@ namespace CityPerformance
             }
         }
 
-        private static bool Conflict()
+        private static bool HasForeignPatch(params MethodInfo[] methods)
         {
-            // Exclude mPayWages/mBizRunDaily/mBizSimRunHourly from self-conflict with DetailedTrace (same owner PerformanceMod.Id).
-            foreach (var m in new[] { mCreateSummary, mCreateBizStatement, mPayWages, mBizRunDaily, mReduceTxQueue, mAdHasLogoKey, mUpdateMarketDemands, mCalcDemand, mGetWeeklyExport, mBizSimRunHourly })
+            for (int i = 0; i < methods.Length; i++)
             {
+                var m = methods[i];
                 if (m == null) return true;
                 var info = Harmony.GetPatchInfo(m);
                 if (info != null && info.Owners.Any(o => o != PerformanceMod.Id)) return true;
             }
             return false;
+        }
+
+        private static bool Conflict() => HasForeignPatch(
+            mCreateSummary, mCreateBizStatement, mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue,
+            mAdHasLogoKey, mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
+
+        private static void RevalidateConflicts()
+        {
+            if (!installed) return;
+            financialEnabled = !HasForeignPatch(mCreateSummary, mCreateBizStatement);
+            moneyUiEnabled = !HasForeignPatch(mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue);
+            adLogoEnabled = !HasForeignPatch(mAdHasLogoKey);
+            marketEnabled = !HasForeignPatch(mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
+            if (!financialEnabled || !moneyUiEnabled || !adLogoEnabled || !marketEnabled)
+                PerformanceMod.Log("Midnight optimization late-mod guard: financial=" + financialEnabled +
+                    " moneyUi=" + moneyUiEnabled + " adLogo=" + adLogoEnabled + " market=" + marketEnabled + ".");
         }
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
@@ -158,7 +160,7 @@ namespace CityPerformance
         private static void CreateSummaryPrefix(int dayNumber)
         {
             expenseIndexActive = false;
-            if (!Active) return;
+            if (!Active || !financialEnabled) return;
             try
             {
                 var game = SaveGameManager.Current;
@@ -248,15 +250,15 @@ namespace CityPerformance
             }
         }
 
-        // --- 2. Coalesced Midnight Money / Audio / UI / Event Batch ---
+        // --- 2. Batched Midnight Topbar UI Animations ---
         private static void EnterMoneyBatch()
         {
-            if (Active) moneyBatch.Enter();
+            if (Active && moneyUiEnabled) moneyBatch.Enter();
         }
 
         private static Exception ExitMoneyBatch(Exception __exception)
         {
-            if (moneyBatch.Exit(out float pos, out float neg, out bool fireEvent))
+            if (moneyBatch.Exit(out float pos, out float neg, out _))
             {
                 flushingMoneyBatch = true;
                 try
@@ -267,7 +269,6 @@ namespace CityPerformance
                         if (pos != 0f) topbar.AddMoneyTransaction(pos);
                         if (neg != 0f) topbar.AddMoneyTransaction(neg);
                     }
-                    if (fireEvent) GameEvent.Invoke("ba:gameevent_moneychange");
                 }
                 finally { flushingMoneyBatch = false; }
             }
@@ -277,21 +278,9 @@ namespace CityPerformance
         private static bool TopbarAddTxPrefix(float amount)
         {
             if (flushingMoneyBatch || !moneyBatch.Active) return true;
-            return !moneyBatch.RecordTopbarDelta(amount);
-        }
-
-        private static bool UiSoundPlayPrefix(UiSound type)
-        {
-            if (flushingMoneyBatch || !moneyBatch.Active || type != UiSound.MoneySpend) return true;
-            return !moneyBatch.ShouldSuppressSpendSound();
-        }
-
-        private static bool GameEventInvokePrefix(string gameEvent)
-        {
-            if (flushingMoneyBatch || !moneyBatch.Active || gameEvent != "ba:gameevent_moneychange") return true;
-            if (moneyBatch.RecordMoneyChangeEvent())
+            if (moneyBatch.RecordTopbarDelta(amount))
             {
-                moneyEventsCoalesced++;
+                topbarBatchesCoalesced++;
                 return false;
             }
             return true;
@@ -299,7 +288,7 @@ namespace CityPerformance
 
         private static bool ReduceTxQueuePrefix()
         {
-            if (!Active) return true;
+            if (!Active || !moneyUiEnabled) return true;
             var tx = SaveGameManager.Current?.Transactions;
             if (tx == null) return true;
             int cutoff = SaveGameManager.Current.Day - 6;
@@ -310,7 +299,7 @@ namespace CityPerformance
         // --- 3. AdManager.HasLogoKey Memoization ---
         private static bool AdHasLogoKeyPrefix(string logoPath, ref bool __result)
         {
-            if (!Active || string.IsNullOrEmpty(logoPath)) return true;
+            if (!Active || !adLogoEnabled || string.IsNullOrEmpty(logoPath)) return true;
             if (adLogoCache.TryGetValue(logoPath, out bool cached))
             {
                 adCacheHits++;
@@ -328,7 +317,7 @@ namespace CityPerformance
         private static void UpdateMarketDemandsPrefix(GameInstance gameInstance)
         {
             marketIndexActive = false;
-            if (!Active) return;
+            if (!Active || !marketEnabled) return;
             try
             {
                 var game = gameInstance ?? SaveGameManager.Current;
@@ -429,39 +418,9 @@ namespace CityPerformance
             return false;
         }
 
-        // --- 5. BusinessSimulatorHelper.RunHourly 23:00 Decoupling ---
-        // Replaces the second ForceCompleteAllWork() (inside `if (timeMachine.isRunning || hour >= 23)`)
-        // with a helper that only forces completion while TimeMachine is running (or when option is off),
-        // letting 23:00 business sims drain smoothly across ~2-4 frames before deferred MidnightSave runs.
-        internal static IEnumerable<CodeInstruction> RewriteBizSimRunHourly(IEnumerable<CodeInstruction> instructions)
-        {
-            var code = instructions.Select(i => new CodeInstruction(i)).ToList();
-            var forceComplete = AccessTools.Method(typeof(DistributedWork<(BuildingRegistration, int)>), "ForceCompleteAllWork", Type.EmptyTypes);
-            var matches = new List<int>();
-            for (int i = 0; i < code.Count; i++)
-                if ((code[i].opcode == OpCodes.Call || code[i].opcode == OpCodes.Callvirt) && Equals(code[i].operand, forceComplete))
-                    matches.Add(i);
-            if (matches.Count != 2)
-                throw new InvalidOperationException("BusinessSimulatorHelper.RunHourly expected exactly 2 ForceCompleteAllWork calls.");
-            code[matches[1]].opcode = OpCodes.Call;
-            code[matches[1]].operand = AccessTools.Method(typeof(MidnightOptimization), nameof(MaybeForceCompleteEndOfHour));
-            return code;
-        }
-
-        private static void MaybeForceCompleteEndOfHour(DistributedWork<(BuildingRegistration, int)> work)
-        {
-            if (work == null) return;
-            // Keep synchronous completion when disabled, faulted, or during TimeMachine (fast-forward).
-            // During normal 23:00 play, let Work progress across 2ms frames; BackgroundSaves defers MidnightSave until idle,
-            // and the next hour's top-of-RunHourly ForceCompleteAllWork guarantees completion before NewDay().
-            if (!Active || (InstanceBehavior<UIs>.Instance != null && InstanceBehavior<UIs>.Instance.timeMachine != null && InstanceBehavior<UIs>.Instance.timeMachine.isRunning))
-            {
-                work.ForceCompleteAllWork();
-            }
-        }
-
         internal static void StartCity()
         {
+            RevalidateConflicts();
             moneyBatch.Reset();
             expenseIndex.Clear();
             expenseIndexActive = false;
@@ -470,7 +429,7 @@ namespace CityPerformance
             marketIndexActive = false;
             marketIndexGame = null;
             adLogoCache.Clear();
-            adCacheHits = financialIndexed = marketBatches = moneyEventsCoalesced = 0;
+            adCacheHits = financialIndexed = marketBatches = topbarBatchesCoalesced = 0;
         }
 
         internal static void EndCity()
@@ -494,7 +453,7 @@ namespace CityPerformance
         internal static void Describe(List<string> output)
         {
             output.Add("midnight_opt_requested=" + Enabled + "; installed=" + installed + "; faulted=" + Faulted +
-                "; financial_indexed=" + financialIndexed + "; money_events_coalesced=" + moneyEventsCoalesced +
+                "; financial_indexed=" + financialIndexed + "; topbar_batches_coalesced=" + topbarBatchesCoalesced +
                 "; ad_logo_hits=" + adCacheHits + "; market_batches=" + marketBatches);
         }
     }

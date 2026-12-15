@@ -28,13 +28,10 @@ namespace CityPerformance
         // No game reflection in type initialization: an unknown build must still load
         // the mod's settings and diagnostics. Resolve only inside guarded installation.
         private static MethodInfo save, serialize, compress, join, saving, writeMeta, priority;
-        private static MethodInfo checkAutoSave, runMidnightAutoSave, executeMidnightAutoSave;
         private static FieldInfo processes, gameField, pathField, jsonField, inputField, outputField;
         private static MethodBase[] guarded;
         private static MethodInfo[] nativeSync, loadBoundaries;
         private static MethodInfo nativeAsync;
-        private static bool deferredMidnightSave;
-        private static double deferredAutosaveUntil, deferredMidnightDeadline;
         internal static void Bind()
         {
             var manager = typeof(SaveGameManager);
@@ -59,9 +56,6 @@ namespace CityPerformance
             loadBoundaries = new[] {
                 AccessTools.DeclaredMethod(manager, "Load", new[] { typeof(SaveGameManager.SaveGameStruct), typeof(bool) }),
                 AccessTools.DeclaredMethod(manager, "LoadAsync", new[] { typeof(SaveGameManager.SaveGameStruct), typeof(bool) }) };
-            checkAutoSave = AccessTools.DeclaredMethod(typeof(GameManager), "CheckAutoSave", Type.EmptyTypes);
-            runMidnightAutoSave = AccessTools.DeclaredMethod(typeof(GameManager), "RunMidNightAutoSave", Type.EmptyTypes);
-            executeMidnightAutoSave = AccessTools.DeclaredMethod(typeof(GameManager), "ExecuteMidnightAutoSave", Type.EmptyTypes);
             guarded = new MethodBase[] { save, serialize, compress, join, saving,
                 AccessTools.DeclaredMethod(typeof(SaveGameSerializationHelper), "SerializeBinaryData", new[] { typeof(string), typeof(GameInstance), typeof(bool) }),
                 AccessTools.DeclaredMethod(typeof(SaveGameSerializationHelper), "CompressBinaryData", new[] { typeof(string), typeof(string) }),
@@ -118,19 +112,14 @@ namespace CityPerformance
                     finalizer: new HarmonyMethod(typeof(SaveSerializationGate), nameof(SaveSerializationGate.ExitAsync)));
                 foreach (var method in loadBoundaries)
                     PerformanceMod.Harmony.Patch(method, prefix: new HarmonyMethod(typeof(BackgroundSaves), nameof(Drain)));
-                if (checkAutoSave != null)
-                    PerformanceMod.Harmony.Patch(checkAutoSave, prefix: new HarmonyMethod(typeof(BackgroundSaves), nameof(CheckAutoSavePrefix)));
-                if (runMidnightAutoSave != null && executeMidnightAutoSave != null)
-                    PerformanceMod.Harmony.Patch(runMidnightAutoSave, prefix: new HarmonyMethod(typeof(BackgroundSaves), nameof(RunMidnightAutoSavePrefix)));
-                SaveDirtyTracker.Install();
                 installed = true;
-                PerformanceMod.Log("AUTOSAVE installed; defaults on (autosaves + quick/manual saves); first eligible save validates snapshot bytes; native format and save events retained.");
+                PerformanceMod.Log("AUTOSAVE installed; defaults on (autosaves and midnight saves; manual saves stay native); first eligible save validates snapshot bytes; native format and save events retained.");
             }
             catch (Exception e)
             {
                 Faulted = true;
-                foreach (var method in new[] { save, join, saving, checkAutoSave, runMidnightAutoSave }.Concat(loadBoundaries ?? Array.Empty<MethodInfo>()))
-                    foreach (string hook in new[] { nameof(Begin), nameof(Rewrite), nameof(End), nameof(Drain), nameof(InProgress), nameof(CheckAutoSavePrefix), nameof(RunMidnightAutoSavePrefix) })
+                foreach (var method in new[] { save, join, saving }.Concat(loadBoundaries ?? Array.Empty<MethodInfo>()))
+                    foreach (string hook in new[] { nameof(Begin), nameof(Rewrite), nameof(End), nameof(Drain), nameof(InProgress) })
                         if (method != null) PerformanceMod.Harmony.Unpatch(method, AccessTools.Method(typeof(BackgroundSaves), hook));
                 foreach (var method in (nativeSync ?? Array.Empty<MethodInfo>()).Concat(new[] { nativeAsync }))
                     if (method != null) foreach (string hook in new[] { nameof(SaveSerializationGate.Enter), nameof(SaveSerializationGate.Exit), nameof(SaveSerializationGate.EnterAsync), nameof(SaveSerializationGate.ExitAsync) })
@@ -150,6 +139,7 @@ namespace CityPerformance
                 var info = Harmony.GetPatchInfo(m);
                 if (info != null && SaveHookCompat.CollectForeignConflicts(m, info)) hasConflict = true;
             }
+            if (!SaveHookCompat.ValidateCompleteGroups()) hasConflict = true;
             return hasConflict;
         }
         internal static bool CheckCompatibility()
@@ -189,9 +179,9 @@ namespace CityPerformance
             __state = new Call { Previous = current, Start = Stopwatch.GetTimestamp() };
             current = __state;
             if (!installed || !Enabled || Faulted || quitting || SaveSerializationGate.Busy || current.Previous != null || Thread.CurrentThread.ManagedThreadId != mainThread || !PerformanceMod.Loaded || !CityEntry.Ready) return;
-            // Autosaves, midnight saves, quick saves and manual saves use background serialization;
-            // old-age backups retain the native synchronous path.
-            if (saveType != SaveGameManager.SaveType.RecoverSave && saveType != SaveGameManager.SaveType.MidnightSave && saveType != SaveGameManager.SaveType.Default) return;
+            // Only autosaves and midnight saves use background serialization; manual/quick saves and
+            // old-age backups retain the native synchronous path so Save & Exit and manual save checks remain exact.
+            if (saveType != SaveGameManager.SaveType.RecoverSave && saveType != SaveGameManager.SaveType.MidnightSave) return;
             if (!CheckCompatibility()) return;
             __state.Eligible = !(bool)saving.Invoke(null, null);
         }
@@ -200,21 +190,23 @@ namespace CityPerformance
             if (current?.Eligible == true && Enabled && !Faulted && !quitting && !SaveSerializationGate.Busy && !(bool)jsonField.GetValue(data) && !YieldToRlo())
             {
                 long start = Stopwatch.GetTimestamp();
+                bool restoreFailed = false;
                 try
                 {
                     long allocated = CaptureAllocatedBytes();
                     int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
                     var source = (GameInstance)gameField.GetValue(data);
-                    SaveDirtyTracker.PrepareCapture(source);
-                    // The first comparison includes cold JIT work and builds the subtree cache.
+                    // Full isolated snapshot copy (mutable BuildingRegistration caching is disabled for save safety).
                     // These are abort budgets, not frame-time promises; a refused capture adds to the subsequent native save.
-                    double captureBudgetMs = !validated ? 6000 : (SaveDirtyTracker.Cache.CachedCount == 0 ? 3500 : 1500);
-                    var copier = new SaveSnapshotCopy(GameSaveSnapshot.Schema, captureBudgetMs, SaveDirtyTracker.Cache, lastCaptureObjects);
+                    double captureBudgetMs = !validated ? 6000 : 3500;
+                    var copier = new SaveSnapshotCopy(GameSaveSnapshot.Schema, captureBudgetMs, null, lastCaptureObjects);
                     GameInstance snapshot;
-                    object ftState = SaveHookCompat.BeforeCapture(source);
+                    bool todosStripped = false;
+                    object todoState = null;
                     Exception captureEx = null;
                     try
                     {
+                        SaveHookCompat.BeginCapture(source, out todosStripped, out todoState);
                         snapshot = (GameInstance)copier.Copy(source);
                     }
                     catch (Exception ex)
@@ -224,17 +216,24 @@ namespace CityPerformance
                     }
                     finally
                     {
-                        SaveHookCompat.AfterCapture(source, ftState, captureEx);
+                        if (todosStripped)
+                        {
+                            try { SaveHookCompat.EndCapture(source, todoState, captureEx); }
+                            catch (Exception restoreEx)
+                            {
+                                restoreFailed = true;
+                                PerformanceMod.Log("AUTOSAVE FoodTrucks restore failed: " + restoreEx.Message);
+                                throw;
+                            }
+                        }
                     }
-                    copier.CommitCache();
-                    SaveDirtyTracker.Cache.ClearDirtyFlags();
                     lastCaptureObjects = copier.Objects;
                     GameSaveSnapshot.PrepareWorker();
                     var job = new Job { Snapshot = snapshot, Source = new WeakReference<GameInstance>(source),
                         NativeTemp = (string)pathField.GetValue(data), Validate = NeedsValidation(GameSaveSnapshot.Schema.Revision), OwnsCounter = true,
                         Frame = UnityEngine.Time.frameCount, Day = snapshot.Day, Objects = copier.Objects,
                         Elements = copier.ElementCount, Plans = GameSaveSnapshot.Schema.PlanCount, SchemaRevision = GameSaveSnapshot.Schema.Revision,
-                        CacheHits = copier.CacheHits, CachedSubtrees = SaveDirtyTracker.Cache.CachedCount,
+                        CacheHits = 0, CachedSubtrees = 0,
                         PrepareMs = Ms(start - current.Start), CaptureMs = Ms(Stopwatch.GetTimestamp() - start),
                         CaptureBytes = CaptureAllocatedBytes() - allocated,
                         CaptureGc0 = GC.CollectionCount(0) - gc0, CaptureGc1 = GC.CollectionCount(1) - gc1, CaptureGc2 = GC.CollectionCount(2) - gc2 };
@@ -248,7 +247,8 @@ namespace CityPerformance
                 catch (Exception e)
                 {
                     Faulted = true;
-                    PerformanceMod.Log("AUTOSAVE capture refused; using native save; capture_ms=" + Ms(Stopwatch.GetTimestamp() - start).ToString("F3", CultureInfo.InvariantCulture) + "; " + e.Message);
+                    PerformanceMod.Log("AUTOSAVE capture refused; capture_ms=" + Ms(Stopwatch.GetTimestamp() - start).ToString("F3", CultureInfo.InvariantCulture) + "; " + e.Message);
+                    if (restoreFailed) throw;
                 }
             }
             Invoke(serialize, data);
@@ -307,6 +307,8 @@ namespace CityPerformance
             var job = pending;
             if (job == null || !ReferenceEquals(job.Thread, Thread.CurrentThread)) { Invoke(compress, data); return; }
             long started = Stopwatch.GetTimestamp();
+            bool serializeNotified = false;
+            bool compressNotified = false;
             try
             {
                 job.Ready.Wait();
@@ -353,6 +355,7 @@ namespace CityPerformance
                     rawSource = job.NativeTemp;
                 }
                 SaveHookCompat.NotifyBridgeSerialize(job.NativeTemp, true, null);
+                serializeNotified = true;
                 phase = Stopwatch.GetTimestamp();
                 bool compressedByPc = false;
                 if (pcActive && SaveHookCompat.TryPersistentCityCompress(job.NativeTemp, job.TempPrefix + ".data-tmp", out bool pcSuccess))
@@ -377,6 +380,7 @@ namespace CityPerformance
                 using (var meta = new FileStream(job.TempPrefix + ".meta-tmp", FileMode.Open, FileAccess.ReadWrite, FileShare.None)) meta.Flush(true);
                 SaveFileCommit.Publish(job.TempPrefix + ".data-tmp", job.TempPrefix + ".meta-tmp", destination);
                 SaveHookCompat.NotifyBridgeCompress(job.NativeTemp, destination, true, null);
+                compressNotified = true;
                 job.CommitMs = Ms(Stopwatch.GetTimestamp() - phase);
             }
             catch (Exception e)
@@ -384,8 +388,10 @@ namespace CityPerformance
                 job.Error = e.ToString();
                 if (!job.Validate)
                 {
-                    SaveHookCompat.NotifyBridgeSerialize(job.NativeTemp, false, e);
-                    try { SaveHookCompat.NotifyBridgeCompress(job.NativeTemp, (string)outputField.GetValue(data), false, e); } catch { }
+                    if (!serializeNotified)
+                        SaveHookCompat.NotifyBridgeSerialize(job.NativeTemp, false, e);
+                    if (!compressNotified)
+                        try { SaveHookCompat.NotifyBridgeCompress(job.NativeTemp, (string)outputField.GetValue(data), false, e); } catch { }
                 }
             }
             finally
@@ -411,49 +417,9 @@ namespace CityPerformance
                 File.Copy(source, nativeTemp, true);
             }
         }
-        private static bool HasPendingDistributedWork()
-        {
-            return BusinessSimulatorHelper.Work.HasPendingWork ||
-                Buildings.Office.Headquarters.LogisticsManagerHelper.FactoryDeliveriesWork.HasPendingWork ||
-                Buildings.Office.Headquarters.LogisticsManagerHelper.WarehouseDeliveriesWork.HasPendingWork ||
-                Entities.EmployeeInstance.UpdateSatisfactionWork.HasPendingWork;
-        }
-        private static bool CheckAutoSavePrefix()
-        {
-            if (!installed || !Enabled || Faulted || quitting || !PerformanceMod.Loaded || !CityEntry.Ready) return true;
-            if (!HasPendingDistributedWork()) { deferredAutosaveUntil = 0; return true; }
-            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
-            if (deferredAutosaveUntil == 0) deferredAutosaveUntil = now + 4.0;
-            if (now < deferredAutosaveUntil) return false;
-            deferredAutosaveUntil = 0;
-            return true;
-        }
-        private static bool RunMidnightAutoSavePrefix()
-        {
-            if (!installed || !Enabled || Faulted || quitting || !PerformanceMod.Loaded || !CityEntry.Ready) return true;
-            var game = SaveGameManager.Current;
-            if (game == null || game.Hour != 23 || Helpers.EnergyHelper.goingToHospital || GameManager.preventAutoSave) return true;
-            if (InstanceBehavior<UI.UIs>.Instance != null && InstanceBehavior<UI.UIs>.Instance.timeMachine != null && InstanceBehavior<UI.UIs>.Instance.timeMachine.isRunning) return true;
-            if (!HasPendingDistributedWork()) return true;
-            deferredMidnightSave = true;
-            deferredMidnightDeadline = UnityEngine.Time.realtimeSinceStartupAsDouble + 4.0;
-            return false;
-        }
-        private static void FlushDeferredMidnightSave()
-        {
-            if (!deferredMidnightSave) return;
-            var game = SaveGameManager.Current;
-            if (game == null || Helpers.EnergyHelper.goingToHospital) { deferredMidnightSave = false; return; }
-            if (GameManager.preventAutoSave) return;
-            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
-            if (HasPendingDistributedWork() && now < deferredMidnightDeadline && game.Hour == 23) return;
-            deferredMidnightSave = false;
-            if (executeMidnightAutoSave != null) executeMidnightAutoSave.Invoke(null, null);
-        }
         internal static void Tick()
         {
             if (Thread.CurrentThread.ManagedThreadId != mainThread) return;
-            FlushDeferredMidnightSave();
             var job = pending;
             if (job == null || !job.Done) return;
             pending = null;
@@ -511,8 +477,8 @@ namespace CityPerformance
         }
         internal static bool NeedsValidation(int revision) => !validated || revision != validatedRevision;
         internal static void OnApplicationQuit() { quitting = true; Drain(); }
-        internal static void Stop() { deferredMidnightSave = false; deferredAutosaveUntil = 0; lastCaptureObjects = 0; SaveDirtyTracker.Stop(); Drain(); installed = false; validated = false; }
-        internal static void StartCity() { deferredMidnightSave = false; deferredAutosaveUntil = 0; lastCaptureObjects = 0; SaveDirtyTracker.StartCity(); Drain(); validated = false; validatedRevision = 0; reports.Clear(); }
+        internal static void Stop() { lastCaptureObjects = 0; Drain(); installed = false; validated = false; }
+        internal static void StartCity() { lastCaptureObjects = 0; Drain(); validated = false; validatedRevision = 0; reports.Clear(); }
         internal static void SetEnabled(bool value)
         {
             Enabled = value;
