@@ -4,13 +4,13 @@ Paste-ready fields for the game's Mod Creator (Main menu > Mods > Mod Creator). 
 
 ## Fields
 
-**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.5.1.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
+**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.6.0.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
 
 **Title:** `City Performance`
 
 **Target build:** `3682`, the Windows build whose `BigAmbitions.dll` the behavioral hooks were audited against (SHA256 `9427561b…e911`).
 
-**Version:** `0.5.1`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.5.1.zip`; file hashes: `build/CityPerformance.sha256`.
+**Version:** `0.6.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.6.0.zip`; file hashes: `build/CityPerformance.sha256`.
 
 **Thumbnail:** `workshop/preview.png`, the only image in the package root. Approved artwork; the build script copies it automatically. Gallery cards stay outside the runtime package.
 
@@ -46,6 +46,10 @@ Under Settings > Mods > City Performance:
 [*][b]Distance-based tree detail[/b] (on): lets distant trees use their lighter mesh while keeping them visible.
 [*][b]Batch midnight asset cleanups[/b] (on): runs the game's midnight memory cleanup less often, behind a loading screen where possible.
 [*][b]Background autosaves[/b] (on): writes autosaves on a background thread after checking the first one byte for byte against the game's own save.
+[*][b]Portrait cache[/b] (on): keeps rendered character portraits by appearance, writes save portraits on a background thread and fixes the game's portrait texture leak during saves.
+[*][b]Midnight calculations and Topbar money batching[/b] (on): builds the end-of-day financial summary in one pass and combines the Topbar money animations of the midnight wage and business runs.
+[*][b]Staffing, schedules and business alerts[/b] (on): faster shift, alert and HR plan lookups, and a lower-priority schedule auto-fill worker.
+[*][b]Smooth sleeping and hourly building lights[/b] (on): paces the sleep time skip per frame and spreads distant buildings' hourly light updates over later frames.
 [*][b]Bakery Help and Hyperreal lamp search[/b] (on): only with those mods loaded.
 [*][b]Camera-aware world coverage[/b] and [b]Listen from the second camera[/b] (on): only with HART Free Camera loaded.
 [*][b]Trace recording and export[/b] (off): records recent frames and the worst hitches and saves them as CSV files.
@@ -67,11 +71,22 @@ Post bugs in this item's Workshop comments or discussions, one post per problem.
 The mod is free and stays free. If you'd like to say thanks, you can [url=https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN]support my Big Ambitions projects via PayPal[/url].
 ```
 
-**Change log** (current release):
+**Change log** (current release), also in `workshop/CHANGENOTE-0.6.0.txt`:
 
 ```
-City Performance 0.5.1
-Slider value labels now show values such as 150% and 5 min instead of a literal {0}.
-The trace export button now reads Export instead of Your Text Here.
-The row keeps its title, and other mods' captions are left alone.
+[h2]City Performance 0.6.0[/h2]
+[b]The focus of this update is less work at midnight and when saving, especially in large saves with many businesses.[/b]
+[list]
+[*][b]Midnight.[/b] The end-of-day financial summary no longer scans every transaction once per business. Expenses are gathered in one pass. Topbar money animations during the midnight wage and business runs are combined into one gain and one loss; the game's own money events still fire. Ad logo checks are remembered, and product market demand and weekly export lookups use an index instead of repeated scans.
+[*][b]Saving.[/b] Background autosaves and midnight saves now use a faster compression setting and a larger capture time limit before falling back to the game's own save. Character portraits are cached by appearance and age, so an unchanged portrait is not rendered again, and the portrait files written for a save go out on a background thread. This also fixes the portrait texture leak during saves. Manual and quick saves still use the game's own save writer.
+[*][b]Four new options[/b] under Settings > Mods > City Performance, all on by default: portrait cache, midnight calculations and Topbar money batching, staffing/schedules/business alerts, and smooth sleeping with deferred hourly building lights. Like the other behavior features, they run only on the audited Windows game build.
+[/list]
+[b]Also in this update[/b]
+[list]
+[*][b]Staffing and alerts.[/b] Shift lookups, the business alerts list sort and HR plan lookups avoid repeated scans, and the schedule auto-fill worker runs at lower priority.
+[*][b]Sleeping and lights.[/b] The sleep time skip is paced per frame, and hourly light updates for distant buildings are spread over the following frames. Turning the option off applies any that are still waiting.
+[*][b]Persistent City and Food Trucks.[/b] Background autosaves now work alongside the save hooks of the exact audited versions of both mods. Pedestrian refill hands over to Persistent City whichever mod loads first.
+[*][b]Real Life Overhaul 1.0.5.[/b] While RLO's district save holds records, that save uses the game's own save writer instead of a background save.
+[/list]
+[i]These are experiments, and the new features have not had a final in-game check on this exact build yet. If something misbehaves, turn on Performance summaries and disable features one by one. Each new option can be switched off on its own.[/i]
 ```
