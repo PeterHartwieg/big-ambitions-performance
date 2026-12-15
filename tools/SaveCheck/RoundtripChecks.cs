@@ -135,6 +135,22 @@ static class RoundtripChecks
                 copierType.GetMethod("Copy").Invoke(next, new[] { instance });
                 Console.WriteLine($"WARM capture_ms={timer.Elapsed.TotalMilliseconds:F3}");
             }
+            // Verify full uncached snapshot copy parity after mutating a real BuildingRegistration field (BusinessName).
+            var bldgType = game.GetType("BuildingRegistration", true);
+            var bldgs = (System.Collections.IList)game.GetType("GameInstance").GetField("BuildingRegistrations").GetValue(instance);
+            if (bldgs != null && bldgs.Count > 0)
+            {
+                var bizNameField = bldgType.GetField("BusinessName") ?? throw new Exception("BuildingRegistration.BusinessName field not found");
+                var finType = game.GetType("Entities.FinancialSummary", true);
+                if (finType.GetField("dayNumber") == null) throw new Exception("FinancialSummary.dayNumber field not found");
+                var beforeMut = Bytes(instance);
+                bizNameField.SetValue(bldgs[0], "CP-Mutation-Check");
+                var afterMut = Bytes(instance);
+                if (beforeMut.SequenceEqual(afterMut)) throw new Exception("BuildingRegistration.BusinessName mutation did not change serialized bytes");
+                var freshCopier = Activator.CreateInstance(copierType, schema, 5000d);
+                var freshSnap = copierType.GetMethod("Copy").Invoke(freshCopier, new[] { instance });
+                if (!Bytes(freshSnap).SequenceEqual(afterMut)) throw new Exception("Fresh snapshot byte mismatch after BuildingRegistration mutation");
+            }
             Console.WriteLine($"PASS fixture={Path.GetFileName(fixture)} uncompressed_bytes={baseline.Length} capture_ms={capture:F3} capture_alloc_bytes={allocated} worker_serialize_ms={worker:F3} objects={copierType.GetProperty("Objects").GetValue(copier)} elements={copierType.GetProperty("ElementCount").GetValue(copier)} exact_bytes=true reload=true native_loader=true isolated=true (offline .NET; not Unity frame timing)");
         }
         AccessTools.Field(adapter, "warmed").GetValue(null).GetType().GetMethod("Clear").Invoke(AccessTools.Field(adapter, "warmed").GetValue(null), null);

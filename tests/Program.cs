@@ -63,6 +63,7 @@ class Tests
         CleanupChecks.Run(Check);
         TreeChecks.Run(Check);
         CinematicChecks.Run(Check);
+        OptimizationChecks.Run(Check);
         RefillOwnershipChecks.Run(Check);
         RloDistrictSaveChecks.Run(Check);
         Console.WriteLine($"PASS: {checks} checks");

@@ -41,7 +41,7 @@ static class VanillaChecks
             (game.GetType("Culling.CullingGroupController", true), "Update", Type.EmptyTypes),
             (Assembly.Load("ExternalPlugins").GetType("GleyTrafficSystem.TrafficManager", true), "FixedUpdate", Type.EmptyTypes),
         };
-        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
+        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
         HashSet<string> PatchedBy()
         {
             var types = new HashSet<string>();
@@ -97,9 +97,17 @@ static class VanillaChecks
             Load(true);
             Check(Clean(), "audited build, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
             var verified = PatchedBy();
-            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
+            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
                 Check(verified.Contains(name), "audited build installs vanilla feature: " + name);
             Check(verified.Contains("BackgroundSaves"), "background autosaves install with the release default on");
+            var pasteMethod = AccessTools.DeclaredMethod(game.GetType("UI.Smartphone.Apps.BizMan.Schedule.ScheduleDayButton", true), "OnPasteScheduleClick", new[] { typeof(bool) });
+            var pasteInfo = Harmony.GetPatchInfo(pasteMethod);
+            Check(pasteInfo != null && pasteInfo.Prefixes.Any(p => p.owner == owner.Id) && pasteInfo.Finalizers.Any(p => p.owner == owner.Id),
+                "staffing optimization hooks ScheduleDayButton.OnPasteScheduleClick with prefix+finalizer");
+            var bizSimMethod = AccessTools.DeclaredMethod(game.GetType("BusinessSimulatorHelper", true), "RunHourly", Type.EmptyTypes);
+            var bizSimInfo = Harmony.GetPatchInfo(bizSimMethod);
+            Check(bizSimInfo == null || !bizSimInfo.Transpilers.Any(p => p.owner == owner.Id),
+                "midnight optimization keeps vanilla BusinessSimulatorHelper.RunHourly 23:00 completion barrier intact");
             Check(!verified.Contains("HyperrealDiscovery") && Lines.Any(l => l.Contains("Hyperreal discovery: Hyperreal absent")), "Hyperreal absent: no hook, one plain status line");
             Check(!verified.Contains("BakeryHelp") && Lines.Any(l => l.Contains("Bakery Help: Bakery absent")), "Bakery absent: no hook, one plain status line");
             Check(!(bool)AccessTools.PropertyGetter(Feature("CinematicWorld"), "BridgeConnected").Invoke(null, null), "HART Free Camera absent: bridge not connected, so coverage stays vanilla");
