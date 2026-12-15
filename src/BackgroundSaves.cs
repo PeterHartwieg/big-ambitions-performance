@@ -57,10 +57,9 @@ namespace CityPerformance
                 AccessTools.DeclaredMethod(manager, "Load", new[] { typeof(SaveGameManager.SaveGameStruct), typeof(bool) }),
                 AccessTools.DeclaredMethod(manager, "LoadAsync", new[] { typeof(SaveGameManager.SaveGameStruct), typeof(bool) }) };
             guarded = new MethodBase[] { save, serialize, compress, join, saving,
-                AccessTools.DeclaredMethod(typeof(SaveGameSerializationHelper), "SerializeBinaryData", new[] { typeof(string), typeof(GameInstance), typeof(bool) }),
                 AccessTools.DeclaredMethod(typeof(SaveGameSerializationHelper), "CompressBinaryData", new[] { typeof(string), typeof(string) }),
                 AccessTools.DeclaredMethod(typeof(Player.SaveSystem.SaveGameSerializationPolicy), "ShouldSerializeMember", new[] { typeof(MemberInfo) }) };
-            guarded = guarded.Concat(nativeSync).Concat(loadBoundaries).Concat(new[] { nativeAsync }).ToArray();
+            guarded = guarded.Concat(nativeSync).Concat(loadBoundaries).Concat(new[] { nativeAsync }).Distinct().ToArray();
             if (guarded.Any(m => m == null) || writeMeta == null || priority == null ||
                 new[] { processes, gameField, pathField, jsonField, inputField, outputField }.Any(f => f == null))
                 throw new MissingMemberException("Native save bindings changed");
@@ -248,7 +247,12 @@ namespace CityPerformance
                 {
                     Faulted = true;
                     PerformanceMod.Log("AUTOSAVE capture refused; capture_ms=" + Ms(Stopwatch.GetTimestamp() - start).ToString("F3", CultureInfo.InvariantCulture) + "; " + e.Message);
-                    if (restoreFailed) throw;
+                    if (restoreFailed)
+                    {
+                        // Release the compression slot reserved by SaveGameManager.Save so SavingGameInProgress cannot hang.
+                        processes.SetValue(null, Math.Max(0, (int)processes.GetValue(null) - 1));
+                        throw;
+                    }
                 }
             }
             Invoke(serialize, data);

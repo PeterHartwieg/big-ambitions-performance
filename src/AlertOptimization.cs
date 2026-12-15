@@ -103,9 +103,6 @@ namespace CityPerformance
                 if (game == null || game.TodoTasks == null) return true;
                 var elements = (List<Transform>)fUnsorted.GetValue(null);
                 elements.Clear();
-                for (int i = 0; i < group.childCount; i++) elements.Add(group.GetChild(i));
-                if (elements.Count <= 1) return false;
-
                 taskById.Clear();
                 var tasks = game.TodoTasks;
                 for (int i = 0; i < tasks.Count; i++)
@@ -113,8 +110,23 @@ namespace CityPerformance
                     var t = tasks[i];
                     if (t != null && t.id != null) taskById[t.id] = t;
                 }
-                for (int i = 0; i < elements.Count; i++)
-                    if (!taskById.ContainsKey(elements[i].name)) return true;
+                // Keep leading header/template children (e.g. Headline) in place ahead of task rows;
+                // fall back to vanilla if an unrecognized non-task child appears interleaved after a task.
+                bool seenTask = false;
+                for (int i = 0; i < group.childCount; i++)
+                {
+                    var child = group.GetChild(i);
+                    if (taskById.ContainsKey(child.name))
+                    {
+                        seenTask = true;
+                        elements.Add(child);
+                    }
+                    else if (seenTask)
+                    {
+                        return true;
+                    }
+                }
+                if (elements.Count <= 1) return false;
 
                 Comparison<Transform> comparison = (a, b) =>
                 {

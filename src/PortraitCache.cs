@@ -109,7 +109,8 @@ namespace CityPerformance
                     if (byteCache.TryGet(key, out var cachedJpg))
                     {
                         skippedRenders++;
-                        WritePortraitAsync(savePortraitPath, cachedJpg);
+                        long seq = ReserveWriteSeq(savePortraitPath);
+                        WritePortraitAsync(savePortraitPath, cachedJpg, seq);
                         return false;
                     }
                 }
@@ -190,6 +191,7 @@ namespace CityPerformance
             setUp.SetActive(false);
 
             int gen = cityGeneration;
+            long reservedSeq = !string.IsNullOrEmpty(savePortraitPath) ? ReserveWriteSeq(savePortraitPath) : 0;
             AsyncGPUReadback.Request(rt, 0, TextureFormat.ARGB32, request =>
             {
                 if (gen != cityGeneration || !Enabled || Faulted || !PerformanceMod.Loaded || !CityEntry.Ready)
@@ -208,7 +210,7 @@ namespace CityPerformance
                 byteCache.Store(key, jpg);
 
                 if (!string.IsNullOrEmpty(savePortraitPath))
-                    WritePortraitAsync(savePortraitPath, jpg);
+                    WritePortraitAsync(savePortraitPath, jpg, reservedSeq);
 
                 // Only allocate a Texture2D + Sprite when a caller actually needs one (fixes save leak).
                 if (image != null)
@@ -253,10 +255,15 @@ namespace CityPerformance
             return sprite;
         }
 
-        private static void WritePortraitAsync(string path, byte[] jpg)
+        private static long ReserveWriteSeq(string path)
         {
             long seq = Interlocked.Increment(ref nextWriteSeq);
             lock (writeLock) latestWriteSeq[path] = seq;
+            return seq;
+        }
+
+        private static void WritePortraitAsync(string path, byte[] jpg, long seq)
+        {
             Interlocked.Increment(ref inFlightWrites);
             ThreadPool.QueueUserWorkItem(_ =>
             {

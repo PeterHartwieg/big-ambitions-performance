@@ -244,5 +244,9 @@ static class OptimizationChecks
         check(!SaveHookCompatCore.ValidateHookGroups(true, false, true, false, false, false, out _), "partial VehicleTodos pair refused");
         check(!SaveHookCompatCore.ValidateHookGroups(true, true, false, false, false, false, out _), "mismatched VehicleTodos state type refused");
         check(!SaveHookCompatCore.ValidateHookGroups(false, false, false, true, true, false, out _), "partial PersistentCity group refused");
+        // Ownerless DynamicMethod host assembly check (must be dynamic and distinct from mod/test assembly)
+        check(SaveSnapshotSchema.DynamicMethodHostAssembly != null && SaveSnapshotSchema.DynamicMethodHostAssembly.IsDynamic &&
+            !ReferenceEquals(SaveSnapshotSchema.DynamicMethodHostAssembly, typeof(SaveSnapshotSchema).Assembly),
+            "DynamicMethodHostAssembly resolves to anonymous dynamic host, not owner assembly");
     }
 }

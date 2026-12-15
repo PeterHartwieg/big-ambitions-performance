@@ -15,8 +15,8 @@ namespace CityPerformance
     //   and CompressPrefix (invoked on our worker thread to splice PersistentCity's population payload).
     internal static class SaveHookCompat
     {
-        private static readonly PropertyInfo innerPrefixesProp = typeof(Patches).GetProperty("InnerPrefixes");
-        private static readonly PropertyInfo innerPostfixesProp = typeof(Patches).GetProperty("InnerPostfixes");
+        private static readonly FieldInfo innerPrefixesField = typeof(Patches).GetField("InnerPrefixes", BindingFlags.Public | BindingFlags.Instance);
+        private static readonly FieldInfo innerPostfixesField = typeof(Patches).GetField("InnerPostfixes", BindingFlags.Public | BindingFlags.Instance);
         private static readonly Dictionary<Assembly, string> assemblyHashCache = new Dictionary<Assembly, string>();
 
         private static MethodInfo saveGuardPrefix;
@@ -62,10 +62,15 @@ namespace CityPerformance
             CheckList(info.Postfixes, targetType, targetName, "postfix");
             CheckList(info.Finalizers, targetType, targetName, "finalizer");
             CheckList(info.Transpilers, targetType, targetName, "transpiler");
-            if (innerPrefixesProp != null)
-                CheckList(innerPrefixesProp.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerprefix");
-            if (innerPostfixesProp != null)
-                CheckList(innerPostfixesProp.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerpostfix");
+            if (innerPrefixesField == null || innerPostfixesField == null)
+            {
+                conflicts.Add("Harmony InnerPrefixes/InnerPostfixes fields unreadable on " + targetType + "." + targetName);
+            }
+            else
+            {
+                CheckList(innerPrefixesField.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerprefix");
+                CheckList(innerPostfixesField.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerpostfix");
+            }
             return conflicts.Count > before;
         }
 
