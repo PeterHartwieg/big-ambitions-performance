@@ -42,22 +42,13 @@ namespace CityPerformance
         }
         private static int conflictFrame=-1;
         private static bool conflictResult;
-        private static bool Foreign(MethodInfo method)
-        {
-            if(method==null)return true;
-            var info=Harmony.GetPatchInfo(method);
-            if(info==null)return false;
-            foreach(var owner in info.Owners)if(owner!=PerformanceMod.Id)return true;
-            return false;
-        }
         private static bool Conflict()
         {
             int frame=Time.frameCount;
             if(frame!=conflictFrame)
             {
                 conflictFrame=frame;conflictResult=false;
-                if(guards==null)conflictResult=true;
-                else foreach(var method in guards)if(Foreign(method)){conflictResult=true;break;}
+                conflictResult=ForeignPatches.Conflict(ForeignPatchCatalog.Zones,"stationary scheduling",guards);
             }
             return conflictResult;
         }

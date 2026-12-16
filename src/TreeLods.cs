@@ -53,14 +53,7 @@ namespace CityPerformance
         }
         internal static bool Conflict()
         {
-            return Foreign(start) || Foreign(map);
-        }
-        private static bool Foreign(MethodInfo method)
-        {
-            if (method == null) return true;
-            var info = Harmony.GetPatchInfo(method);
-            if (info != null) foreach (string owner in info.Owners) if (owner != PerformanceMod.Id) return true;
-            return false;
+            return ForeignPatches.Conflict(ForeignPatchCatalog.Trees, "tree detail", start, map);
         }
         internal static void StartCity()
         {

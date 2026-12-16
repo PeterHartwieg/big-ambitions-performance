@@ -28,7 +28,7 @@ namespace CityPerformance
         private static Vector3 spawnFocus;
         private static double nextSpawn, nextConflict;
         private static int cursor, created, rejected;
-        private static bool Conflict() => CinematicWorld.Foreign(initial) || CinematicWorld.Foreign(goal) || CinematicWorld.Foreign(range) || CinematicWorld.Foreign(get) || CinematicWorld.Foreign(release) || CinematicWorld.Foreign(spawn) || CinematicWorld.Foreign(change);
+        private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.CinemaPopulation, "CINEMA population", initial, goal, range, get, release, spawn, change);
         internal static void Install()
         {
             if (!PerformanceMod.Verified || Conflict()) return;

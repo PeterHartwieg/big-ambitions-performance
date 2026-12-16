@@ -98,19 +98,14 @@ namespace CityPerformance
             }
         }
 
-        private static bool Conflict()
-        {
-            if (target == null) return true;
-            var info = Harmony.GetPatchInfo(target);
-            return info != null && info.Owners.Any(o => o != PerformanceMod.Id);
-        }
+        private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.Portrait, "portrait cache", target);
 
         private static bool CreatePrefix(CharacterData data, string savePortraitPath, Image image, Action<Sprite> onPortraitCreated)
         {
             if (!installed || !Enabled || Faulted || !PerformanceMod.Loaded || !CityEntry.Ready || data == null) return true;
             try
             {
-                if (Conflict()) { Faulted = true; PerformanceMod.Log("Portrait cache disabled: foreign patch detected."); return true; }
+                if (Conflict()) { Faulted = true; PerformanceMod.Log("Portrait cache disabled: foreign patch detected (owners in the Foreign patch lines above)."); return true; }
                 var instance = (PortraitGenerator)fInstance.GetValue(null);
                 if (instance == null) return false;
                 if (data.color.r + data.color.g + data.color.b + data.color.a == 0)

@@ -34,7 +34,7 @@ namespace CityPerformance
         private static readonly Transform[] pivots = new Transform[6];
         private static bool installed, faulted;
         private static double nextConflict;
-        private static bool Conflict() => CinematicWorld.Foreign(update) || CinematicWorld.Foreign(density) || CinematicWorld.Foreign(visible) || CinematicWorld.Foreign(fixedUpdate);
+        private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.CinemaTraffic, "CINEMA traffic", update, density, visible, fixedUpdate);
         internal static void Install()
         {
             try
@@ -157,7 +157,7 @@ namespace CityPerformance
             if (!installed) return;
             if (!active || faulted) { if (owner != null) End(); return; }
             if (Time.realtimeSinceStartupAsDouble >= nextConflict)
-            { nextConflict = Time.realtimeSinceStartupAsDouble + 2; if (Conflict()) { faulted = true; End(); PerformanceMod.Log("CINEMA traffic disabled: foreign patch detected."); return; } }
+            { nextConflict = Time.realtimeSinceStartupAsDouble + 2; if (Conflict()) { faulted = true; End(); PerformanceMod.Log("CINEMA traffic disabled: foreign patch detected (owners in the Foreign patch lines above)."); return; } }
             if (owner == null)
             {
                 if (!TrafficManager.HasInstance) return;

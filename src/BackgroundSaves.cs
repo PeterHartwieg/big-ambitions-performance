@@ -135,16 +135,8 @@ namespace CityPerformance
         internal static bool Conflict()
         {
             if (guarded == null) return true;
-            SaveHookCompat.ResetBindings();
-            bool hasConflict = false;
-            for (int i = 0; i < guarded.Length; i++)
-            {
-                var m = guarded[i];
-                if (m == null) return true;
-                var info = Harmony.GetPatchInfo(m);
-                if (info != null && SaveHookCompat.CollectForeignConflicts(m, info)) hasConflict = true;
-            }
-            if (!SaveHookCompat.ValidateCompleteGroups()) hasConflict = true;
+            bool hasConflict = SaveHookCompat.Evaluate(guarded);
+            if (!hasConflict && !SaveHookCompat.ValidateCompleteGroups()) hasConflict = true;
             return hasConflict;
         }
         internal static bool CheckCompatibility()

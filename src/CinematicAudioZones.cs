@@ -36,7 +36,7 @@ namespace CityPerformance
             }
             catch (Exception e) { CinematicWorld.UnpatchFeature(typeof(CinematicAudioZones)); PerformanceMod.Log("CINEMA audio zones unavailable: " + e.Message); }
         }
-        private static bool Conflict() => CinematicWorld.Foreign(enter) || CinematicWorld.Foreign(exit) || CinematicWorld.Foreign(play) || CinematicWorld.Foreign(stop) || CinematicWorld.Foreign(awake) || CinematicWorld.Foreign(destroy);
+        private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.CinemaAudioZones, "CINEMA audio zones", enter, exit, play, stop, awake, destroy);
         private static bool Trigger(AudioZone __instance) => !active || !zones.Exists(z => z.Owner == __instance);
         private static void Awake(AudioZone __instance) { if (active) Register(__instance); }
         private static void Destroy(AudioZone __instance) { zones.RemoveAll(z => z.Owner == __instance); }

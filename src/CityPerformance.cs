@@ -381,11 +381,7 @@ namespace CityPerformance
                 finalizer: new HarmonyMethod(typeof(Refill), nameof(Finalizer)));
             PerformanceMod.Log("Active: PedestrianSpawner.SetActivePedestrians refill hook; optimization defaults on.");
         }
-        private static bool ForeignPatch()
-        {
-            var info = Harmony.GetPatchInfo(method);
-            return info != null && info.Owners.Any(x => x != PerformanceMod.Id);
-        }
+        private static bool ForeignPatch() => ForeignPatches.Conflict(ForeignPatchCatalog.Refill, "pedestrian refill", method);
         private static void Prefix(PedestrianSpawner __instance, ref int amount, out RequestState __state)
         {
             __state = default;

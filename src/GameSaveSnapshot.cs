@@ -120,7 +120,8 @@ namespace CityPerformance
                 var info = Harmony.GetPatchInfo(method);
                 if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id))
                 {
-                    LastForeignReason = "odin-patch " + method.DeclaringType.FullName + "." + method.Name + " owners=" + string.Join(",", info.Owners);
+                    LastForeignReason = "odin-patch " + method.DeclaringType.FullName + "." + method.Name + " owners=" + string.Join(",", info.Owners) +
+                        ForeignPatches.Describe(method, info, p => p.owner != PerformanceMod.Id);
                     return true;
                 }
             }

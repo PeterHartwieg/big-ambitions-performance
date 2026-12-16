@@ -180,12 +180,12 @@ namespace CityPerformance
             {
                 var info = Harmony.GetPatchInfo(method); if (info == null) continue;
                 if (info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers).Any(p => !IsOwn(method, p)))
-                    return "conflicting hook: " + method.DeclaringType.FullName + "." + method.Name;
+                    return "conflicting hook: " + method.DeclaringType.FullName + "." + method.Name + ForeignPatches.Describe(method, info, p => !IsOwn(method, p));
             }
             foreach (var method in Harmony.GetAllPatchedMethods().OfType<MethodInfo>())
                 if (method.DeclaringType != null && method.DeclaringType.IsGenericType &&
                     method.DeclaringType.GetGenericTypeDefinition() == typeof(InstanceBehavior<>) && Harmony.GetPatchInfo(method)?.Owners.Count > 0)
-                    return "conflicting shared singleton hook: " + method.Name;
+                    return "conflicting shared singleton hook: " + method.Name + ForeignPatches.Describe(method, Harmony.GetPatchInfo(method), p => true);
             return null;
         }
         private static bool HasPatch(MethodInfo method, MethodInfo patch)

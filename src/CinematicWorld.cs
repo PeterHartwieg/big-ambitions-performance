@@ -109,13 +109,6 @@ namespace CityPerformance
                 foreach (var hook in hooks) PerformanceMod.Harmony.Unpatch(target, hook);
             }
         }
-        internal static bool Foreign(MethodBase method)
-        {
-            if (method == null) return true;
-            var info = Harmony.GetPatchInfo(method);
-            if (info != null) foreach (string owner in info.Owners) if (owner != PerformanceMod.Id) return true;
-            return false;
-        }
         internal static void Install()
         {
             installed = false; Faulted = false;
@@ -136,7 +129,7 @@ namespace CityPerformance
             }
             catch (Exception e) { UnpatchFeature(typeof(CinematicWorld)); Fail(e); }
         }
-        internal static bool Conflict() => Foreign(dispatch) || Foreign(unregister) || Foreign(dispose) || Foreign(audioPosition) || Foreign(audioLate);
+        internal static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.CinemaWorld, "CINEMA coverage", dispatch, unregister, dispose, audioPosition, audioLate);
         internal static void SetEnabled(bool value) { Enabled = value; PerformanceMod.Log("CINEMA coverage requested=" + value); }
         internal static bool HasRecordingView() { Discover(); return RecordingCamera != null; }
         private static void Discover()

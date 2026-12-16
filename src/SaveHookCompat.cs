@@ -1,24 +1,21 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
-using System.Security.Cryptography;
 using HarmonyLib;
 
 namespace CityPerformance
 {
-    // Audited composition with HART modpack save hooks on SaveGameManager / SaveGameSerializationHelper:
-    // - FoodTrucks (exact audited SHA-256): SaveGuard.SerializePrefix, VehicleTodos.SerializePrefix/Finalizer,
-    //   and TestBridgeCommands.SerializeFinalizer/CompressFinalizer.
-    // - PersistentCity (exact audited SHA-256): NativeSaveHandOff.SavePrefix/SavePostfix (native on Save)
-    //   and CompressPrefix (invoked on our worker thread to splice PersistentCity's population payload).
+    // Composition with HART modpack save hooks on SaveGameManager / SaveGameSerializationHelper. ForeignPatchPolicy
+    // accepts an owner only when its hooks on the guarded save methods match the audited set exactly
+    // (ForeignPatchCatalog.Autosave); this class then binds the hooks AUTOSAVE calls on its capture/worker path:
+    // - FoodTrucks: SaveGuard.SerializePrefix, VehicleTodos.SerializePrefix/Finalizer, and, with the agent rig
+    //   runtime, TestBridgeCommands.SerializeFinalizer/CompressFinalizer.
+    // - PersistentCity: NativeSaveHandOff.SavePrefix/SavePostfix (native on Save) and CompressPrefix (invoked on
+    //   our worker thread to splice PersistentCity's population payload).
+    // Agent rig save-campaign hooks are timing-only and need no binding.
     internal static class SaveHookCompat
     {
-        private static readonly FieldInfo innerPrefixesField = typeof(Patches).GetField("InnerPrefixes", BindingFlags.Public | BindingFlags.Instance);
-        private static readonly FieldInfo innerPostfixesField = typeof(Patches).GetField("InnerPostfixes", BindingFlags.Public | BindingFlags.Instance);
-        private static readonly Dictionary<Assembly, string> assemblyHashCache = new Dictionary<Assembly, string>();
-
         private static MethodInfo saveGuardPrefix;
         private static MethodInfo vehicleTodosPrefix;
         private static Type vehicleTodosPrefixStateType;
@@ -51,27 +48,38 @@ namespace CityPerformance
             conflicts.Clear();
         }
 
-        internal static bool CollectForeignConflicts(MethodBase target, Patches info)
+        // True when AUTOSAVE must stand down. Logs every foreign patch on the guarded methods once per decision.
+        internal static bool Evaluate(MethodBase[] guarded)
         {
-            if (info == null) return false;
-            string targetType = target?.DeclaringType?.Name;
-            string targetName = target?.Name;
-            int before = conflicts.Count;
+            ResetBindings();
+            if (ForeignPatches.Decide(ForeignPatchCatalog.Autosave, "AUTOSAVE", guarded, out var decision))
+            {
+                conflicts.Add(decision?.Summary ?? "a guarded save method is missing");
+                return true;
+            }
+            if (decision == null) return false; // No foreign patches.
+            foreach (var target in guarded)
+            {
+                var info = Harmony.GetPatchInfo(target);
+                if (info == null) continue;
+                Bind(target, info.Prefixes, "prefix");
+                Bind(target, info.Postfixes, "postfix");
+                Bind(target, info.Finalizers, "finalizer");
+            }
+            return conflicts.Count > 0;
+        }
 
-            CheckList(info.Prefixes, targetType, targetName, "prefix");
-            CheckList(info.Postfixes, targetType, targetName, "postfix");
-            CheckList(info.Finalizers, targetType, targetName, "finalizer");
-            CheckList(info.Transpilers, targetType, targetName, "transpiler");
-            if (innerPrefixesField == null || innerPostfixesField == null)
+        private static void Bind(MethodBase target, IEnumerable<Patch> patches, string kind)
+        {
+            if (patches == null) return;
+            foreach (var p in patches)
             {
-                conflicts.Add("Harmony InnerPrefixes/InnerPostfixes fields unreadable on " + targetType + "." + targetName);
+                if (p == null || (p.owner != SaveHookCompatCore.FoodTrucksOwner && p.owner != SaveHookCompatCore.PersistentCityOwner)) continue;
+                var m = p.PatchMethod;
+                if (m == null || m.DeclaringType == null || !BindAndVerifySignature(m))
+                    conflicts.Add("signature/duplicate " + target.DeclaringType?.Name + "." + target.Name + " owner=" + p.owner +
+                        " method=" + m?.DeclaringType?.FullName + "." + m?.Name + " kind=" + kind);
             }
-            else
-            {
-                CheckList(innerPrefixesField.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerprefix");
-                CheckList(innerPostfixesField.GetValue(info) as IEnumerable<Patch>, targetType, targetName, "innerpostfix");
-            }
-            return conflicts.Count > before;
         }
 
         internal static bool ValidateCompleteGroups()
@@ -86,60 +94,6 @@ namespace CityPerformance
                 return false;
             }
             return true;
-        }
-
-        private static string GetAssemblySha256(Assembly asm)
-        {
-            if (asm == null) return null;
-            if (assemblyHashCache.TryGetValue(asm, out string cached)) return cached;
-            try
-            {
-                string path = asm.Location;
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-                using (var sha = SHA256.Create())
-                using (var file = File.OpenRead(path))
-                {
-                    string hex = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
-                    assemblyHashCache[asm] = hex;
-                    return hex;
-                }
-            }
-            catch { return null; }
-        }
-
-        private static void CheckList(IEnumerable<Patch> patches, string targetType, string targetName, string patchKind)
-        {
-            if (patches == null) return;
-            foreach (var p in patches)
-            {
-                if (p == null || string.Equals(p.owner, PerformanceMod.Id, StringComparison.Ordinal)) continue;
-                var m = p.PatchMethod;
-                if (m == null || m.DeclaringType == null)
-                {
-                    conflicts.Add("null-patch on " + targetType + "." + targetName + " owner=" + p.owner + " kind=" + patchKind);
-                    continue;
-                }
-                var asm = m.DeclaringType.Assembly;
-                string asmName;
-                try { asmName = asm.GetName().Name; }
-                catch
-                {
-                    conflicts.Add("asm-read-failed on " + targetType + "." + targetName + " owner=" + p.owner);
-                    continue;
-                }
-                string sha = GetAssemblySha256(asm);
-                if (!SaveHookCompatCore.IsAuditedHook(p.owner, asmName, sha, targetType, targetName, m.DeclaringType.FullName, m.Name, patchKind))
-                {
-                    conflicts.Add("patch " + targetType + "." + targetName + " owner=" + p.owner + " asm=" + asmName +
-                        " sha=" + (sha ?? "unreadable") + " method=" + m.DeclaringType.FullName + "." + m.Name + " kind=" + patchKind);
-                    continue;
-                }
-                if (!BindAndVerifySignature(m))
-                {
-                    conflicts.Add("signature/duplicate " + targetType + "." + targetName + " owner=" + p.owner +
-                        " method=" + m.DeclaringType.FullName + "." + m.Name + " kind=" + patchKind);
-                }
-            }
         }
 
         private static bool BindAndVerifySignature(MethodInfo m)
@@ -206,13 +160,13 @@ namespace CityPerformance
             if (!loggedFoodTrucks && (saveGuardPrefix != null || vehicleTodosPrefix != null || bridgeSerializeFinalizer != null))
             {
                 loggedFoodTrucks = true;
-                PerformanceMod.Log("AUTOSAVE composing with audited FoodTrucks save hooks (SaveGuard/VehicleTodos" +
+                PerformanceMod.Log("AUTOSAVE composing with FoodTrucks save hooks (SaveGuard/VehicleTodos" +
                     (bridgeSerializeFinalizer != null ? "/TestBridge" : "") + ").");
             }
             if (!loggedPersistentCity && pcCompressPrefix != null)
             {
                 loggedPersistentCity = true;
-                PerformanceMod.Log("AUTOSAVE composing with audited PersistentCity NativeSaveHandOff.");
+                PerformanceMod.Log("AUTOSAVE composing with PersistentCity NativeSaveHandOff.");
             }
             try
             {

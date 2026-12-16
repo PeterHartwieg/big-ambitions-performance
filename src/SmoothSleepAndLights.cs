@@ -60,16 +60,8 @@ namespace CityPerformance
             }
         }
 
-        private static bool Conflict()
-        {
-            foreach (var m in new[] { mRunTick, mUpdateLight })
-            {
-                if (m == null) return true;
-                var info = Harmony.GetPatchInfo(m);
-                if (info != null && info.Owners.Any(o => o != PerformanceMod.Id)) return true;
-            }
-            return false;
-        }
+        private static bool Conflict() =>
+            ForeignPatches.Conflict(ForeignPatchCatalog.SmoothSleep, "smooth sleep & hourly lights", mRunTick, mUpdateLight);
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
 
@@ -193,7 +185,7 @@ namespace CityPerformance
             if (installed && Conflict())
             {
                 Faulted = true;
-                PerformanceMod.Log("Smooth sleep & hourly lights disabled: late foreign patch detected.");
+                PerformanceMod.Log("Smooth sleep & hourly lights disabled: late foreign patch detected (owners in the Foreign patch lines above).");
             }
             pacer.Reset();
             lightQueue.Clear();
