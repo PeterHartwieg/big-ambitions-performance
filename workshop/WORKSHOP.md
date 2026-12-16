@@ -78,13 +78,13 @@ The mod is free and stays free. If you'd like to say thanks, you can [url=https:
 [b]The focus of this update is less work at midnight and when saving, especially in large saves with many businesses.[/b]
 [list]
 [*][b]Midnight.[/b] The end-of-day financial summary no longer scans every transaction once per business. Expenses are gathered in one pass. Topbar money animations during the midnight wage and business runs are combined into one gain and one loss; the game's own money events still fire. Ad logo checks are remembered, and product market demand and weekly export lookups use an index instead of repeated scans.
-[*][b]Saving.[/b] Background autosaves and midnight saves now use a faster compression setting and a larger capture time limit before falling back to the game's own save. Character portraits are cached by appearance and age, so an unchanged portrait is not rendered again, and the portrait files written for a save go out on a background thread. This also fixes the portrait texture leak during saves. Manual and quick saves still use the game's own save writer.
+[*][b]Saving.[/b] Background autosaves and midnight saves now use a faster compression setting when City Performance compresses the save itself (not when Persistent City handles compression), and a larger capture time limit before falling back to the game's own save. Character portraits are cached by appearance and age, so an unchanged portrait is not rendered again, and the portrait files written for a save go out on a background thread. This also fixes the portrait texture leak during saves. Manual and quick saves still use the game's own save writer.
 [*][b]Four new options[/b] under Settings > Mods > City Performance, all on by default: portrait cache, midnight calculations and Topbar money batching, staffing/schedules/business alerts, and smooth sleeping with deferred hourly building lights. Like the other behavior features, they run only on the audited Windows game build.
 [/list]
 [b]Also in this update[/b]
 [list]
 [*][b]Staffing and alerts.[/b] Shift lookups, the business alerts list sort and HR plan lookups avoid repeated scans, and the schedule auto-fill worker runs at lower priority.
-[*][b]Sleeping and lights.[/b] The sleep time skip is paced per frame, and hourly light updates for distant buildings are spread over the following frames. Turning the option off applies any that are still waiting.
+[*][b]Sleeping and lights.[/b] The sleep time skip is paced per frame, and during normal play (not during an active sleep or time skip) hourly light updates for distant buildings are spread over the following frames. Turning the option off applies any that are still waiting.
 [*][b]Persistent City and Food Trucks.[/b] Background autosaves now work alongside the save hooks of the exact audited versions of both mods. Pedestrian refill hands over to Persistent City whichever mod loads first.
 [*][b]Real Life Overhaul 1.0.5.[/b] While RLO's district save holds records, that save uses the game's own save writer instead of a background save.
 [/list]
