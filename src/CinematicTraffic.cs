@@ -1,8 +1,6 @@
 using System;
-using System.IO;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Security.Cryptography;
 using GleyTrafficSystem;
 using GleyUrbanAssets;
 using HarmonyLib;
@@ -41,9 +39,8 @@ namespace CityPerformance
         {
             try
             {
+                // The game version gate covers ExternalPlugins; the field and method bindings below refuse a changed shape.
                 if (!PerformanceMod.Verified || Conflict()) return;
-                using (var hash = SHA256.Create()) using (var file = File.OpenRead(typeof(TrafficManager).Assembly.Location))
-                    if (BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != "7d43e9d42d2f464674cff045bcb048c48e0f87aec0a987baa34122ac6e3415d1") return;
                 gridPositions = AccessTools.FieldRefAccess<GridManager, NativeArray<float3>>("activeCameraPositions");
                 validator = AccessTools.FieldRefAccess<DensityManager, PositionValidator>("positionValidator");
                 validatorCameras = AccessTools.FieldRefAccess<PositionValidator, Transform[]>("activeCameras");

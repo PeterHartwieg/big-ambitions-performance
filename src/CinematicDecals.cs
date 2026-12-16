@@ -1,7 +1,5 @@
 using System;
-using System.IO;
 using System.Reflection;
-using System.Security.Cryptography;
 using HarmonyLib;
 
 namespace CityPerformance
@@ -17,10 +15,8 @@ namespace CityPerformance
             {
                 var type = Type.GetType("UnityEngine.Rendering.HighDefinition.DecalSystem, Unity.RenderPipelines.HighDefinition.Runtime", false);
                 getter = type == null ? null : AccessTools.PropertyGetter(type, "DrawDistance");
+                // The game version gate covers the game's HDRP build; the getter's shape is checked here.
                 if (!PerformanceMod.Verified || getter == null || getter.ReturnType != typeof(int) || CinematicWorld.Foreign(getter)) return;
-                using (var hash = SHA256.Create()) using (var file = File.OpenRead(type.Assembly.Location))
-                    if (BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != "d0f869303996388151aa45aefb90c33147f0ae7961a1d0e0b406015ad5a8dfc6")
-                    { PerformanceMod.Log("CINEMA decals unavailable: HDRP assembly not audited."); return; }
                 PerformanceMod.Harmony.Patch(getter, postfix: new HarmonyMethod(typeof(CinematicDecals), nameof(Distance)));
                 PerformanceMod.Log("CINEMA decal distance hook active; authored projector limits retained, global extension capped at 400m.");
             }

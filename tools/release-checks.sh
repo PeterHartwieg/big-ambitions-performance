@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Offline release checks for a build made by tools/build.sh. Never starts Unity and never writes the
+# rig/dev marker: --force-unproven only simulates it inside the check process.
+#   tools/release-checks.sh
+# Inputs (environment, all optional):
+#   CP_GAME_VERSION       game version string to check (default: the current one, as the game shows it)
+#   CP_MAC_GAME_MANAGED   scratch copy of the Mac game's Managed folder
+#   CP_MAC_RIG_MANAGED    scratch copy of the Mac agent rig's Managed folder
+#   DOTNET                dotnet executable
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$repo"
+DOTNET="${DOTNET:-dotnet}"
+version="${CP_GAME_VERSION:-Big Ambitions (Build 3682)}"
+mac_game="${CP_MAC_GAME_MANAGED:-$HOME/Coding_Projects/.agent-logs/cp-mac-audit/managed-mac-game}"
+mac_rig="${CP_MAC_RIG_MANAGED:-$HOME/Coding_Projects/.agent-logs/cp-mac-audit/managed-mac-rig}"
+refs="build/refs"
+dll="build/CityPerformance/CityPerformance.dll"
+log_dir="$(mktemp -d "${TMPDIR:-/tmp}/cp-release-checks.XXXXXX")"
+for path in "$refs/BigAmbitions.dll" "$dll" "$mac_game/BigAmbitions.dll" "$mac_rig/BigAmbitions.dll"; do
+  [ -f "$path" ] || { echo "Missing $path (run tools/build.sh first; set CP_MAC_*_MANAGED for the Mac folders)" >&2; exit 2; }
+done
+"$DOTNET" build tools/DetailCheck -c Release --nologo -v q >/dev/null
+"$DOTNET" build tools/SaveCheck -c Release --nologo -v q >/dev/null
+detail=("$DOTNET" tools/DetailCheck/bin/Release/net10.0/DetailCheck.dll)
+save=("$DOTNET" tools/SaveCheck/bin/Release/net10.0/SaveCheck.dll)
+
+failed=0
+run() { # run <label> <expected gate word> <command...>
+  local label="$1" expect="$2"; shift 2
+  local out="$log_dir/$(echo "$label" | tr -c 'A-Za-z0-9' '-').log"
+  if "$@" >"$out" 2>&1 && grep -q "gate=$expect" "$out"; then
+    echo "PASS $label ($(grep -E '^(ALL|PASS:? [0-9])' "$out" | tail -1))"
+  else
+    echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
+  fi
+}
+
+# Windows reference set, forced on this unproven version.
+for mode in --vanilla --refill-ownership --slider-labels --button-captions --cinematic; do
+  run "Windows DetailCheck $mode" forced "${detail[@]}" "$refs" "$dll" "$mode" --game-version "$version" --os windows --force-unproven
+done
+run "Windows SaveCheck --hooks" forced "${save[@]}" "$refs" --hooks "$dll" --game-version "$version" --os windows --force-unproven
+
+# Both Mac scratch folders, forced.
+for managed in "$mac_game" "$mac_rig"; do
+  name="$(basename "$managed")"
+  run "macOS $name DetailCheck --vanilla" forced "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$version" --os macos --force-unproven
+  run "macOS $name SaveCheck --hooks" forced "${save[@]}" "$managed" --hooks "$dll" --game-version "$version" --os macos --force-unproven
+done
+
+# Without the override: the gate must be off and no behavior feature may install.
+label="macOS managed-mac-game DetailCheck --vanilla without --force-unproven"
+out="$log_dir/no-force.log"
+if "${detail[@]}" "$mac_game" "$dll" --vanilla --game-version "$version" --os macos >"$out" 2>&1 &&
+   grep -q "gate=off" "$out" && grep -q "SKIP gate-on pass" "$out" &&
+   grep -q "PASS gate off: CP's main Harmony owner keeps only timing/trace hooks" "$out" &&
+   ! grep -q "gate on installs vanilla feature" "$out"; then
+  echo "PASS $label (gate=off, behavior features not installed)"
+else
+  echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
+fi
+
+# Package: the rig/dev marker never ships.
+zip="$(ls build/CityPerformance-*.zip 2>/dev/null | head -1 || true)"
+if [ -n "$zip" ] && python3 - "$zip" <<'PY'
+import sys, zipfile, pathlib
+names = zipfile.ZipFile(sys.argv[1]).namelist()
+sys.exit(1 if any(pathlib.PurePosixPath(n).name == 'CityPerformance.force-unproven-game' for n in names) else 0)
+PY
+then echo "PASS package $(basename "$zip") has no CityPerformance.force-unproven-game"
+else echo "FAIL package missing or carries CityPerformance.force-unproven-game"; failed=1
+fi
+
+echo "Logs: $log_dir"
+exit "$failed"

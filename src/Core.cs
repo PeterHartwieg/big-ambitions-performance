@@ -1,18 +1,86 @@
 using System;
+using System.Collections.Generic;
 
 namespace CityPerformance
 {
-    // The BigAmbitions.dll digests the behavioral hooks were audited against. One game version, two files:
-    // the agent rig's patched copy differs from 3682 only by a seven-instruction rig guard prepended to
-    // SaveGameManager.Save and one marker call in HGModLoader.TryInitializeModsForPlaySession
-    // (docs/reviews/2026-11-07-agent-rig-3682.md). Do not add another hash without re-auditing every hook.
-    internal static class GameBuild
+    internal enum GameOs { Unsupported, Windows, MacOS }
+    internal enum GateState { Off, On, Forced }
+
+    // Whether the behavior hooks (vanilla behavior features, the 0.6.0 options, background autosaves) may run.
+    // Keyed on the operating system and the game's own version string, never on assembly hashes: a game version
+    // is on by default only once a rig run on a large test save proved it on BOTH Windows and macOS.
+    // Pure: no Unity or game types, so tests/Tests.csproj covers every rule.
+    internal static class GameGate
     {
-        internal const string Windows3682 = "9427561b81aaab2ada09c22a3c98dd9a4017a65225b389513885bf336852e911";
-        internal const string AgentRig3682 = "095db57964c85ebb293067ae4699002b383c6d7cfe81674ce15c58ed9fc628ed";
-        // Exact lowercase hex only. Anything else, including null from a failed read, stays unverified.
-        internal static bool Audited(string sha256) =>
-            string.Equals(sha256, Windows3682, StringComparison.Ordinal) || string.Equals(sha256, AgentRig3682, StringComparison.Ordinal);
+        // Rig/dev override only. Never shipped (tools/package.py refuses it) and off unless the file exists next to
+        // CityPerformance.dll and its trimmed content equals the running game's version string exactly.
+        internal const string MarkerFileName = "CityPerformance.force-unproven-game";
+
+        // Game version string, exactly as GameVersion.GetFullVersionString() returns it (the main-menu version text;
+        // Player.log shows it as "Loaded <version>"), mapped to a proof note per OS. null means no proof yet.
+        // To add a proof: after a rig_test session ran City Performance's behavior features on that version with a
+        // large test save on that OS and posted the evidence on the PR, put a one-line note naming that PR in the
+        // OS's slot. Only a version with both slots filled is on by default, on both OSes.
+        internal static readonly IReadOnlyDictionary<string, (string Windows, string Mac)> Proofs =
+            new Dictionary<string, (string Windows, string Mac)>(StringComparer.Ordinal)
+            {
+                // Windows: outstanding. The earlier Windows rig proof ran the 3682-era build of City Performance,
+                // not this one, on this version with a large save.
+                ["Big Ambitions (Build 3682)"] = (null, "Mac agent rig, large test save, City Performance 0.6.0 version-gate PR (December 2026)"),
+            };
+
+        internal static GameOs ParseOs(string name)
+        {
+            if (string.Equals(name, "windows", StringComparison.OrdinalIgnoreCase)) return GameOs.Windows;
+            if (string.Equals(name, "macos", StringComparison.OrdinalIgnoreCase)) return GameOs.MacOS;
+            return GameOs.Unsupported;
+        }
+        internal static string OsName(GameOs os) => os == GameOs.Windows ? "Windows" : os == GameOs.MacOS ? "macOS" : "unsupported";
+
+        // marker: the marker file's raw content, or null when there is no file.
+        internal static GateDecision Decide(GameOs os, string version, string marker)
+        {
+            var d = new GateDecision { Os = os, Version = version };
+            if (!string.IsNullOrEmpty(version) && Proofs.TryGetValue(version, out var proof))
+            { d.ProvenWindows = proof.Windows != null; d.ProvenMac = proof.Mac != null; }
+            string forced = marker?.Trim();
+            if (os == GameOs.Unsupported)
+            {
+                d.State = GateState.Off;
+                if (!string.IsNullOrEmpty(forced)) d.MarkerNote = "Game gate: " + MarkerFileName + " ignored; this operating system is not supported.";
+                return d;
+            }
+            if (string.IsNullOrEmpty(version)) d.State = GateState.Off;
+            else if (d.ProvenWindows && d.ProvenMac) d.State = GateState.On;
+            else if (!string.IsNullOrEmpty(forced) && string.Equals(forced, version, StringComparison.Ordinal)) d.State = GateState.Forced;
+            else d.State = GateState.Off;
+            if (d.State == GateState.On && marker != null)
+                d.MarkerNote = "Game gate: " + MarkerFileName + " ignored; this game version is already proven on Windows and Mac.";
+            else if (d.State == GateState.Off && !string.IsNullOrEmpty(forced))
+                d.MarkerNote = "Game gate: " + MarkerFileName + " does not match this game version (file has \"" +
+                    (forced.Length > 80 ? forced.Substring(0, 80) + "..." : forced) + "\", game is " + Quote(version) + "); ignored.";
+            return d;
+        }
+        internal static string Quote(string value) => value == null ? "<unreadable>" : "\"" + value + "\"";
+    }
+
+    internal sealed class GateDecision
+    {
+        internal GameOs Os;
+        internal string Version, MarkerNote;
+        internal bool ProvenWindows, ProvenMac;
+        internal GateState State;
+        internal bool Enabled => State != GateState.Off;
+        internal string StateName => State == GateState.On ? "on" : State == GateState.Forced ? "forced" : "off";
+        // The one startup line, e.g. Game gate: os=macOS version="Big Ambitions (Build 3682)" (source=...) proven windows=no mac=yes -> off
+        internal string Line(string source, string osDetail = null) =>
+            "Game gate: os=" + GameGate.OsName(Os) + (string.IsNullOrEmpty(osDetail) ? "" : " (" + osDetail + ")") +
+            " version=" + GameGate.Quote(Version) + " (source=" + source + ") proven windows=" + (ProvenWindows ? "yes" : "no") +
+            " mac=" + (ProvenMac ? "yes" : "no") + " -> " + StateName;
+        internal string Warning(string gameDllSha256) =>
+            "WARNING: UNPROVEN GAME VERSION FORCED: os=" + GameGate.OsName(Os) + " version=" + GameGate.Quote(Version) +
+            " BigAmbitions.dll SHA-256=" + (gameDllSha256 ?? "unreadable") + " (information only, not a gate). " + GameGate.MarkerFileName +
+            " turned on City Performance's behavior hooks for a game version without Windows and Mac rig proof. For rig and developer testing only; delete the file for normal play.";
     }
 
     // Generation check for callbacks that cannot be unregistered from the game's late-load queue.

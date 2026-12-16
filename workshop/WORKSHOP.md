@@ -8,7 +8,7 @@ Paste-ready fields for the game's Mod Creator (Main menu > Mods > Mod Creator). 
 
 **Title:** `City Performance`
 
-**Target build:** `3682`, the Windows build whose `BigAmbitions.dll` the behavioral hooks were audited against (SHA256 `9427561b…e911`).
+**Target build:** `3682`, the game build the mod is compiled against. The behavior features follow the game version gate (game version `Big Ambitions (Build 3682)` plus the OS), not a file hash; see the README.
 
 **Version:** `0.6.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.6.0.zip`; file hashes: `build/CityPerformance.sha256`.
 
@@ -35,7 +35,7 @@ You need no other mods. Parts made for other mods start only when those mods are
 If one of those mods updates, that part steps aside and the mod keeps the original behavior until City Performance is updated too.
 
 [h2]Game version[/h2]
-The changes to the game were checked against the current Windows build (3682). On any other build, including the Mac version and the next game update, the game behavior hooks withdraw automatically. Timing and trace tools remain available when enabled; the Hyperreal query can still run on the audited Mac Unity pair. Status and failure lines remain in Player.log even while recurring logging is off.
+City Performance checks your operating system and the game version before it changes anything in the game. Game versions that passed an in-game test on both Windows and Mac get the behavior features on both. On any other version, including the next game update until it has been tested, the game behavior hooks stay off. Timing and trace tools remain available when enabled, and the Hyperreal query can still run. Status and failure lines remain in Player.log even while recurring logging is off.
 
 [h2]Options[/h2]
 Under Settings > Mods > City Performance:
@@ -65,7 +65,7 @@ Under Settings > Mods > City Performance:
 [/list]
 
 [h2]Bug reports[/h2]
-Post bugs in this item's Workshop comments or discussions, one post per problem. Include the mod version, the game build, your other mods and what happened. The City Performance lines in Player.log help most, especially the first one, which shows the version and whether your game build is the audited one.
+Post bugs in this item's Workshop comments or discussions, one post per problem. Include the mod version, the game build, your other mods and what happened. The City Performance lines in Player.log help most, especially the "Game gate" line, which shows your operating system, the game version and whether the behavior features are on.
 
 [h2]Support[/h2]
 The mod is free and stays free. If you'd like to say thanks, you can [url=https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN]support my Big Ambitions projects via PayPal[/url].
@@ -79,7 +79,7 @@ The mod is free and stays free. If you'd like to say thanks, you can [url=https:
 [list]
 [*][b]Midnight.[/b] The end-of-day financial summary no longer scans every transaction once per business. Expenses are gathered in one pass. Topbar money animations during the midnight wage and business runs are combined into one gain and one loss; the game's own money events still fire. Ad logo checks are remembered, and product market demand and weekly export lookups use an index instead of repeated scans.
 [*][b]Saving.[/b] Background autosaves and midnight saves now use a faster compression setting when City Performance compresses the save itself (not when Persistent City handles compression), and a larger capture time limit before falling back to the game's own save. Character portraits are cached by appearance and age, so an unchanged portrait is not rendered again, and the portrait files written for a save go out on a background thread. This also fixes the portrait texture leak during saves. Manual and quick saves still use the game's own save writer.
-[*][b]Four new options[/b] under Settings > Mods > City Performance, all on by default: portrait cache, midnight calculations and Topbar money batching, staffing/schedules/business alerts, and smooth sleeping with deferred hourly building lights. Like the other behavior features, they run only on the audited Windows game build.
+[*][b]Four new options[/b] under Settings > Mods > City Performance, all on by default: portrait cache, midnight calculations and Topbar money batching, staffing/schedules/business alerts, and smooth sleeping with deferred hourly building lights. Like the other behavior features, they run on game versions proven on both Windows and Mac.
 [/list]
 [b]Also in this update[/b]
 [list]
@@ -87,6 +87,7 @@ The mod is free and stays free. If you'd like to say thanks, you can [url=https:
 [*][b]Sleeping and lights.[/b] The sleep time skip is paced per frame, and during normal play (not during an active sleep or time skip) hourly light updates for distant buildings are spread over the following frames. Turning the option off applies any that are still waiting.
 [*][b]Persistent City and Food Trucks.[/b] Background autosaves now work alongside the save hooks of the exact audited versions of both mods. Pedestrian refill hands over to Persistent City whichever mod loads first.
 [*][b]Real Life Overhaul 1.0.5.[/b] While RLO's district save holds records, that save uses the game's own save writer instead of a background save.
+[*][b]Windows and Mac.[/b] City Performance now checks the operating system and the game version instead of a single build file. Game versions that passed an in-game test on both Windows and Mac get the behavior features on both.
 [/list]
 [i]These are experiments, and the new features have not had a final in-game check on this exact build yet. If something misbehaves, turn on Performance summaries and disable features one by one. Each new option can be switched off on its own.[/i]
 ```

@@ -63,6 +63,12 @@ namespace CityPerformance
             if (guarded.Any(m => m == null) || writeMeta == null || priority == null ||
                 new[] { processes, gameField, pathField, jsonField, inputField, outputField }.Any(f => f == null))
                 throw new MissingMemberException("Native save bindings changed");
+            // Shape of the fields read and written around the native save; checked here, not by assembly digest.
+            if (!processes.IsStatic || processes.FieldType != typeof(int) || gameField.FieldType != typeof(GameInstance) ||
+                pathField.FieldType != typeof(string) || jsonField.FieldType != typeof(bool) ||
+                inputField.FieldType != typeof(string) || outputField.FieldType != typeof(string) ||
+                save.ReturnType != typeof(bool) || !save.IsStatic || serialize.ReturnType != typeof(void) || !serialize.IsStatic)
+                throw new MissingMemberException("Native save binding shapes changed");
         }
 
         internal sealed class Call
@@ -94,7 +100,7 @@ namespace CityPerformance
             try
             {
                 if (!Enabled || quitting || !PerformanceMod.Verified)
-                { PerformanceMod.Log("AUTOSAVE inactive: option off, quitting, or unverified build."); return; }
+                { PerformanceMod.Log("AUTOSAVE inactive: option off, quitting, or game version gate off."); return; }
                 Bind();
                 if (!CheckCompatibility()) return;
                 GameSaveSnapshot.Initialize();

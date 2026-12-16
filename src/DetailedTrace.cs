@@ -52,7 +52,7 @@ namespace CityPerformance
             pendingSetup=false;SetupFrame=Time.frameCount;
             try
             {
-                if(!PerformanceMod.Verified){notes.Add("Hourly/discovery hooks skipped: unreviewed game binary.");return;}
+                if(!PerformanceMod.Verified){notes.Add("Hourly/discovery hooks skipped: game version gate off.");return;}
                 foreach(var method in HourlyTargets())Install(method,Kind.Hourly);
                 foreach(var method in DailyTargets())Install(method,Kind.Hourly);
                 Subscribers(GlobalEvents.onNewHour,Kind.Hourly);

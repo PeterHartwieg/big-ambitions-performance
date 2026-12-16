@@ -5,10 +5,12 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Character.Customization;
+using System.Reflection.Emit;
 using HarmonyLib;
 using Helpers;
 using Player.SaveSystem.CompatibilityFixes.CompatibilityFixesEA08;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 
@@ -20,7 +22,8 @@ namespace CityPerformance
     internal static class PortraitCache
     {
         internal static volatile bool Enabled = true, Faulted;
-        private static bool installed;
+        private static bool installed, unsupportedLogged;
+        private static CaptureShape shape;
         private static MethodInfo target;
         private static FieldInfo fInstance, fAppearanceSetter, fCamera, fSetUp, fBgRenderer, fDefaultBg, fWidth, fHeight, fRect, fRt, fShot;
         private static readonly PortraitByteCache byteCache = new PortraitByteCache(16);
@@ -42,7 +45,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: portrait cache (unverified build).");
+                    PerformanceMod.Log("Not active: portrait cache (game version gate off).");
                     return;
                 }
                 var pg = typeof(PortraitGenerator);
@@ -63,6 +66,22 @@ namespace CityPerformance
                     PerformanceMod.Log("Not active: portrait cache (PortraitGenerator layout changed).");
                     return;
                 }
+                // Mirror the running platform's own capture path (Windows and Mac differ in formats and device checks).
+                var capture = AccessTools.DeclaredMethod(pg, "CaptureScreenRenderAsync", new[] { typeof(Action<Texture2D>) });
+                var readback = AccessTools.Field(pg, "ReadbackFormat");
+                var depth = AccessTools.Field(pg, "DepthBufferBits");
+                if (capture == null || readback == null || !readback.IsLiteral || depth == null || !depth.IsLiteral)
+                {
+                    PerformanceMod.Log("Not active: portrait cache (PortraitGenerator capture layout changed; the game's own portrait path runs).");
+                    return;
+                }
+                shape = CaptureShape.Read(DetailedTrace.Instructions(capture).ToList(),
+                    Convert.ToInt32(readback.GetRawConstantValue()), Convert.ToInt32(depth.GetRawConstantValue()), out string reason);
+                if (shape == null)
+                {
+                    PerformanceMod.Log("Not active: portrait cache (PortraitGenerator capture path not recognised: " + reason + "; the game's own portrait path runs).");
+                    return;
+                }
                 if (Conflict())
                 {
                     PerformanceMod.Log("Not active: portrait cache (conflicting patch).");
@@ -70,7 +89,7 @@ namespace CityPerformance
                 }
                 PerformanceMod.Harmony.Patch(target, prefix: new HarmonyMethod(typeof(PortraitCache), nameof(CreatePrefix)));
                 installed = true;
-                PerformanceMod.Log("Active: PortraitGenerator cache and texture-leak guard; defaults on.");
+                PerformanceMod.Log("Active: PortraitGenerator cache and texture-leak guard; defaults on; capture path " + shape + ".");
             }
             catch (Exception e)
             {
@@ -133,9 +152,10 @@ namespace CityPerformance
                     }
                 }
 
-                // Cache miss: run leak-free render path once and populate cache.
+                // Cache miss: run leak-free render path once and populate cache. A device that cannot read back
+                // the game's format gets the game's own Create, which handles that case itself.
+                if (!RenderAndCache(instance, data, key, savePortraitPath, image, onPortraitCreated)) return true;
                 freshRenders++;
-                RenderAndCache(instance, data, key, savePortraitPath, image, onPortraitCreated);
                 return false;
             }
             catch (Exception e)
@@ -146,9 +166,20 @@ namespace CityPerformance
             }
         }
 
-        private static void RenderAndCache(PortraitGenerator instance, CharacterData data, string key,
+        private static bool RenderAndCache(PortraitGenerator instance, CharacterData data, string key,
             string savePortraitPath, Image image, Action<Sprite> onPortraitCreated)
         {
+            // The Mac body checks readback support before AsyncGPUReadback; Windows has no check, so nothing runs here.
+            if (shape.ChecksSupport)
+            {
+                var probe = EnsureRenderTexture(instance, (int)fWidth.GetValue(instance), (int)fHeight.GetValue(instance));
+                if (!SystemInfo.supportsAsyncGPUReadback || !SystemInfo.IsFormatSupported(probe.graphicsFormat, (FormatUsage)shape.Usage))
+                {
+                    if (!unsupportedLogged) PerformanceMod.Log("Portrait cache: this device cannot read back portraits in the game's format; the game's own portrait path runs.");
+                    unsupportedLogged = true;
+                    return false;
+                }
+            }
             var setter = (AppearanceSetter)fAppearanceSetter.GetValue(instance);
             var animator = setter.GetComponentInChildren<Animator>();
             if (animator != null) animator.enabled = false;
@@ -172,16 +203,11 @@ namespace CityPerformance
                 fRect.SetValue(instance, rect);
             }
 
-            var rt = (RenderTexture)fRt.GetValue(instance);
-            if (!rt)
-            {
-                rt = new RenderTexture(width, height, 24);
-                fRt.SetValue(instance, rt);
-            }
+            var rt = EnsureRenderTexture(instance, width, height);
             var shot = (Texture2D)fShot.GetValue(instance);
             if (!shot)
             {
-                shot = new Texture2D(width, height, TextureFormat.ARGB32, false);
+                shot = new Texture2D(width, height, (TextureFormat)shape.TextureFormat, false);
                 fShot.SetValue(instance, shot);
             }
 
@@ -192,7 +218,7 @@ namespace CityPerformance
 
             int gen = cityGeneration;
             long reservedSeq = !string.IsNullOrEmpty(savePortraitPath) ? ReserveWriteSeq(savePortraitPath) : 0;
-            AsyncGPUReadback.Request(rt, 0, TextureFormat.ARGB32, request =>
+            AsyncGPUReadback.Request(rt, 0, (TextureFormat)shape.TextureFormat, request =>
             {
                 if (gen != cityGeneration || !Enabled || Faulted || !PerformanceMod.Loaded || !CityEntry.Ready)
                     return;
@@ -227,6 +253,20 @@ namespace CityPerformance
                     onPortraitCreated.Invoke(Sprite.Create(tex, r, new Vector2(0.5f, 0.5f)));
                 }
             });
+            return true;
+        }
+
+        // Same construction as the game's capture: (w, h, depth) on Windows, (w, h, depth, GraphicsFormat) on the Mac.
+        private static RenderTexture EnsureRenderTexture(PortraitGenerator instance, int width, int height)
+        {
+            var rt = (RenderTexture)fRt.GetValue(instance);
+            if (!rt)
+            {
+                rt = shape.GraphicsFormat < 0 ? new RenderTexture(width, height, shape.Depth)
+                    : new RenderTexture(width, height, shape.Depth, (GraphicsFormat)shape.GraphicsFormat);
+                fRt.SetValue(instance, rt);
+            }
+            return rt;
         }
 
         private static Sprite ApplyJpgToImage(Image image, byte[] jpg, string key, PortraitGenerator instance)
@@ -365,6 +405,72 @@ namespace CityPerformance
         {
             output.Add("portrait_cache_requested=" + Enabled + "; installed=" + installed + "; faulted=" + Faulted +
                 "; cached_entries=" + byteCache.Count + "; skipped_renders=" + skippedRenders + "; fresh_renders=" + freshRenders);
+        }
+    }
+    // The formats and device checks of the game's own PortraitGenerator.CaptureScreenRenderAsync, read from its IL.
+    // Windows 3682: RenderTexture(w,h,24), Texture2D ARGB32, readback ARGB32, no device check. The Mac build:
+    // RenderTexture(w,h,24,R8G8B8A8_SRGB), RGBA32, and SupportsAsyncGPUReadback + IsFormatSupported(ReadPixels) first.
+    // Any other body is not mirrored: the portrait cache stays off and the game's own path runs.
+    internal sealed class CaptureShape
+    {
+        internal int Depth, TextureFormat, GraphicsFormat = -1, Usage = -1;
+        internal bool ChecksSupport => Usage >= 0;
+        public override string ToString() =>
+            "RenderTexture(depth " + Depth + (GraphicsFormat < 0 ? "" : ", GraphicsFormat " + GraphicsFormat) + "), TextureFormat " + TextureFormat +
+            (ChecksSupport ? ", device check FormatUsage " + Usage : ", no device check");
+
+        internal static CaptureShape Read(IList<CodeInstruction> code, int readbackFormat, int depthBits, out string reason)
+        {
+            reason = null;
+            var result = new CaptureShape { Depth = depthBits, TextureFormat = readbackFormat };
+            int[] Find(Func<CodeInstruction, bool> match) => Enumerable.Range(0, code.Count).Where(i => match(code[i])).ToArray();
+            bool Const(int index, out int value)
+            {
+                value = 0;
+                if (index < 0 || index >= code.Count) return false;
+                var op = code[index].opcode;
+                if (op == OpCodes.Ldc_I4 || op == OpCodes.Ldc_I4_S) { value = Convert.ToInt32(code[index].operand); return true; }
+                var shortForms = new[] { OpCodes.Ldc_I4_0, OpCodes.Ldc_I4_1, OpCodes.Ldc_I4_2, OpCodes.Ldc_I4_3, OpCodes.Ldc_I4_4, OpCodes.Ldc_I4_5, OpCodes.Ldc_I4_6, OpCodes.Ldc_I4_7, OpCodes.Ldc_I4_8 };
+                int at = Array.IndexOf(shortForms, op);
+                if (at >= 0) { value = at; return true; }
+                return false;
+            }
+            bool Is(int index, int expected) => Const(index, out int value) && value == expected;
+            Type[] Params(CodeInstruction i) => (i.operand as MethodBase)?.GetParameters().Select(p => p.ParameterType).ToArray() ?? Type.EmptyTypes;
+
+            var targets = Find(i => i.opcode == OpCodes.Newobj && (i.operand as ConstructorInfo)?.DeclaringType == typeof(RenderTexture));
+            if (targets.Length != 1) { reason = targets.Length + " RenderTexture constructions"; return null; }
+            int t = targets[0]; var tp = Params(code[t]);
+            if (tp.SequenceEqual(new[] { typeof(int), typeof(int), typeof(int) }))
+            { if (!Is(t - 1, depthBits)) { reason = "RenderTexture depth"; return null; } }
+            else if (tp.SequenceEqual(new[] { typeof(int), typeof(int), typeof(int), typeof(GraphicsFormat) }))
+            {
+                if (!Is(t - 2, depthBits) || !Const(t - 1, out result.GraphicsFormat) || result.GraphicsFormat < 0) { reason = "RenderTexture depth or GraphicsFormat"; return null; }
+            }
+            else { reason = "RenderTexture constructor overload"; return null; }
+
+            var shots = Find(i => i.opcode == OpCodes.Newobj && (i.operand as ConstructorInfo)?.DeclaringType == typeof(Texture2D));
+            if (shots.Length != 1 || !Params(code[shots[0]]).SequenceEqual(new[] { typeof(int), typeof(int), typeof(TextureFormat), typeof(bool) }) ||
+                !Is(shots[0] - 2, readbackFormat) || !Is(shots[0] - 1, 0))
+            { reason = "screenshot Texture2D construction"; return null; }
+
+            var readbacks = Find(i => (i.operand as MethodInfo)?.DeclaringType == typeof(AsyncGPUReadback));
+            if (readbacks.Length != 1 || code[readbacks[0]].opcode != OpCodes.Call || ((MethodInfo)code[readbacks[0]].operand).Name != "Request" ||
+                !Params(code[readbacks[0]]).SequenceEqual(new[] { typeof(Texture), typeof(int), typeof(TextureFormat), typeof(Action<AsyncGPUReadbackRequest>) }) ||
+                !Is(readbacks[0] - 4, readbackFormat) || !Is(readbacks[0] - 5, 0))
+            { reason = "AsyncGPUReadback.Request call"; return null; }
+
+            var system = Find(i => (i.operand as MethodInfo)?.DeclaringType == typeof(SystemInfo));
+            var supports = system.Where(i => ((MethodInfo)code[i].operand).Name == "get_supportsAsyncGPUReadback").ToArray();
+            var formats = system.Where(i => ((MethodInfo)code[i].operand).Name == "IsFormatSupported").ToArray();
+            if (system.Length == 0) return result;
+            if (system.Length != 2 || supports.Length != 1 || formats.Length != 1 ||
+                !Params(code[formats[0]]).SequenceEqual(new[] { typeof(GraphicsFormat), typeof(FormatUsage) }) ||
+                !Const(formats[0] - 1, out result.Usage) || result.Usage < 0 ||
+                !((code[formats[0] - 2].operand as MethodInfo)?.DeclaringType == typeof(RenderTexture) && ((MethodInfo)code[formats[0] - 2].operand).Name == "get_graphicsFormat") ||
+                supports[0] > formats[0] || formats[0] > readbacks[0])
+            { reason = "device readback check"; result.Usage = -1; return null; }
+            return result;
         }
     }
 }

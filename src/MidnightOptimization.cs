@@ -50,7 +50,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: midnight optimization (unverified build).");
+                    PerformanceMod.Log("Not active: midnight optimization (game version gate off).");
                     return;
                 }
                 mCreateSummary = AccessTools.DeclaredMethod(typeof(FinancialSummaryHelper), "CreateFinancialSummary", new[] { typeof(int) });

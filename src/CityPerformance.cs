@@ -25,12 +25,12 @@ namespace CityPerformance
         internal static readonly Harmony Harmony = new Harmony(Id);
         internal static IModLogger Logger;
         internal static volatile bool Diagnostics = false, Smoothing = true, Verified, Faulted, Loaded;
-        private string modId;
+        private string modId, modRoot;
         public string[] RelativeAssetBundlePaths => Array.Empty<string>();
         public Task OnLoadAsync(ModContext context)
         {
-            Logger = context.Logger; modId = context.ModId;
-            Loaded = true; Faulted = false; Verified = false;
+            Logger = context.Logger; modId = context.ModId; modRoot = context.ModRootPath;
+            Loaded = true; Faulted = false; Verified = false; Gate = null;
             // Saved choices, read per feature so one broken feature cannot block the others' settings.
             Step("preferences", () => { Diagnostics = Pref("diagnostics", 0); Smoothing = Pref("refill", 1); });
             Step("preferences", () => { ZoneScheduling.Enabled = Pref("zones", 1); ZoneScheduling.Faulted = false; });
@@ -66,10 +66,10 @@ namespace CityPerformance
             });
             // Each step is isolated: a game update that breaks one feature must not take the others down,
             // and a missing game type surfaces as one logged exception, not a failed mod load.
-            // Presentation-only and fail-open; deliberately independent of the behavioral hash gate.
+            // Presentation-only and fail-open; deliberately independent of the game version gate.
             Step("option button captions", OptionButtonCaptions.Start);
             Step("options", RegisterOptions);
-            Step("game hash", ReadGameHash);
+            Step("game gate", ReadGameGate);
             Step("pedestrian refill", () => { try { Refill.Install(); } catch { Faulted = true; throw; } });
             Step("stationary scheduling", () => ZoneScheduling.Install());
             Step("midnight cleanup", () => MidnightCleanup.Install());
@@ -111,17 +111,63 @@ namespace CityPerformance
             try { action(); }
             catch (Exception e) { Log("Not active: " + name + " (setup failed; original game behavior kept): " + e); }
         }
-        private static void ReadGameHash()
+        // The behavior gate: OS + the game's own version string, plus the rig/dev marker. See GameGate (Core.cs).
+        private void ReadGameGate()
         {
-            using (var hash = SHA256.Create())
-            using (var file = File.OpenRead(typeof(PedestrianSpawner).Assembly.Location))
+            GameOs os; string platform = null;
+            try
             {
-                var actual = BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
-                Verified = GameBuild.Audited(actual);
-                Log("Version " + Version + "; BigAmbitions SHA256=" + actual + "; verified=" + Verified +
-                    (actual == GameBuild.AgentRig3682 ? "; agent-rig patched copy of build 3682" : "") +
-                    (Verified ? "" : "; game build not audited, so behavioral changes stay off and only timing/trace hooks and the presentation-only button-caption hook run"));
+                var p = Application.platform;
+                platform = p.ToString();
+                os = p == RuntimePlatform.WindowsPlayer ? GameOs.Windows : p == RuntimePlatform.OSXPlayer ? GameOs.MacOS : GameOs.Unsupported;
             }
+            catch (Exception e) { os = GameOs.Unsupported; platform = "unreadable: " + e.GetType().Name; }
+            string version = null, source = VersionSource;
+            // The main-menu version text, also logged by the game as "Loaded <version>". Application.version is not used:
+            // the Mac player reports the Unity default "0.1" there.
+            try { version = GameVersion.GetCurrent()?.GetFullVersionString(); }
+            catch (Exception e) { source += " failed: " + e.GetType().Name; }
+            string marker = null, markerPath = null;
+            try
+            {
+                markerPath = MarkerPath(modRoot);
+                if (markerPath != null && File.Exists(markerPath)) marker = File.ReadAllText(markerPath);
+            }
+            catch (Exception e) { Log("Game gate: could not read " + GameGate.MarkerFileName + " (" + e.GetType().Name + "); treated as absent."); }
+            ApplyGate(os, version, source, marker, platform == null || os != GameOs.Unsupported ? null : platform);
+        }
+        internal const string VersionSource = "GameVersion.GetFullVersionString";
+        // Next to CityPerformance.dll; the mod root from the game when the assembly has no file location.
+        private static string MarkerPath(string root)
+        {
+            string location = null;
+            try { location = typeof(PerformanceMod).Assembly.Location; } catch { /* loaded from bytes */ }
+            string folder = !string.IsNullOrEmpty(location) ? Path.GetDirectoryName(location) : root;
+            return string.IsNullOrEmpty(folder) ? null : Path.Combine(folder, GameGate.MarkerFileName);
+        }
+        // Also the entry point for the offline tools, which pass their own OS/version inputs (no Unity there).
+        internal static GateDecision ApplyGate(GameOs os, string version, string source, string marker, string osDetail)
+        {
+            var decision = GameGate.Decide(os, version, marker);
+            Verified = decision.Enabled;
+            Gate = decision;
+            Log(decision.Line(source, osDetail) + "; City Performance " + Version +
+                (decision.Enabled ? "" : "; behavior features stay off, only timing/trace hooks and the presentation-only button-caption hook run"));
+            if (decision.MarkerNote != null) Log(decision.MarkerNote);
+            if (decision.State == GateState.Forced) Log(decision.Warning(GameDllSha256()));
+            return decision;
+        }
+        internal static GateDecision Gate;
+        // For the forced-version warning only; never a gate.
+        private static string GameDllSha256()
+        {
+            try
+            {
+                using (var hash = SHA256.Create())
+                using (var file = File.OpenRead(typeof(PedestrianSpawner).Assembly.Location))
+                    return BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
+            }
+            catch (Exception e) { return "unreadable (" + e.GetType().Name + ")"; }
         }
         private void RegisterOptions()
         {
@@ -328,7 +374,7 @@ namespace CityPerformance
             if (PersistentCityOwnsRefill()) return;
             method = AccessTools.Method(typeof(PedestrianSpawner), "SetActivePedestrians", new[] { typeof(int) });
             if (!PerformanceMod.Verified || method == null || method.IsStatic || method.ReturnType != typeof(void) || method.DeclaringType != typeof(PedestrianSpawner) || ForeignPatch())
-            { PerformanceMod.Log("Not active: pedestrian refill (unverified build or conflicting patch)."); return; }
+            { PerformanceMod.Log("Not active: pedestrian refill (game version gate off or conflicting patch)."); return; }
             lastTarget = AccessTools.FieldRefAccess<PedestrianSpawner, int>("_lastSetAmount");
             PerformanceMod.Harmony.Patch(method,
                 prefix: new HarmonyMethod(typeof(Refill), nameof(Prefix)),

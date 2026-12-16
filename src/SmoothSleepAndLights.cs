@@ -30,7 +30,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: smooth sleep & hourly lights (unverified build).");
+                    PerformanceMod.Log("Not active: smooth sleep & hourly lights (game version gate off).");
                     return;
                 }
                 mRunTick = AccessTools.DeclaredMethod(typeof(GameManager), "RunMainGameTick", new[] { typeof(float) });

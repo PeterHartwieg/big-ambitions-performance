@@ -73,11 +73,16 @@ namespace CityPerformance
                 var candidates = AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name == "Bakery").ToArray();
                 if (candidates.Length == 0) { Status("Bakery absent; original Help discovery"); return; }
                 if (candidates.Length != 1) { Block("ambiguous Bakery assemblies"); return; }
-                if (Digest(candidates[0]) != BakeryHash ||
-                    !GameBuild.Audited(Digest(typeof(HelpSystem).Assembly)) ||
-                    Digest(typeof(Object).Assembly) != "5afc743d350e95dc30379a6d2bafa2293b63259acf196fe3f7370f03644ef6f4" ||
-                    Digest(typeof(InstanceBehavior<>).Assembly) != "fafddfadf7aca598343b4679d14bc4e1381153be9a54bf94f35daa6b49b27b38")
-                { Block("unreviewed Bakery/game/Core/HGExtensions binary"); return; }
+                // Bakery's own identity stays pinned; the game side follows the game version gate.
+                if (Digest(candidates[0]) != BakeryHash) { Block("unreviewed Bakery binary"); return; }
+                if (!PerformanceMod.Verified) { Block("game version gate off"); return; }
+                // FindHelp relies on IsInitialized not searching the scene; both singleton members must keep their shape.
+                var isInitialized = AccessTools.PropertyGetter(typeof(InstanceBehavior<HelpSystem>), "IsInitialized");
+                var instance = AccessTools.PropertyGetter(typeof(InstanceBehavior<HelpSystem>), "Instance");
+                if (isInitialized == null || !isInitialized.IsStatic || isInitialized.ReturnType != typeof(bool) ||
+                    instance == null || !instance.IsStatic || instance.ReturnType != typeof(HelpSystem) ||
+                    finder == null || !finder.IsStatic || finder.ReturnType != typeof(Object[]))
+                { Block("Help singleton or finder shape changed"); return; }
                 var navigation = candidates[0].GetType("BakeryHelpNavigationPatch", true);
                 tryApply = AccessTools.DeclaredMethod(navigation, "TryApply", new[] { typeof(MonoBehaviour), typeof(bool) });
                 refresh = AccessTools.DeclaredMethod(navigation, "RefreshGeneratedNavigation", new[] { typeof(MonoBehaviour), typeof(Type), typeof(MonoBehaviour) });

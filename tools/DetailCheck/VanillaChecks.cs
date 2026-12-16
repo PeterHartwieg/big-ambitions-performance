@@ -1,9 +1,10 @@
 using System.Reflection;
 using HarmonyLib;
 
-// A game with no other mods loaded: run the mod entry's installers for CP's main Harmony owner, on the audited
-// build and on an unaudited one (a game update), and check that nothing throws, nothing logs a failure,
-// optional-mod features stay inert and the main owner keeps timing hooks only on an unaudited build. The
+// A game with no other mods loaded: run the mod entry's installers for CP's main Harmony owner with the game version
+// gate as --game-version/--os/--force-unproven set it, then with the gate off (an unproven version or a game update),
+// and check that nothing throws, nothing logs a failure, optional-mod features stay inert, the portrait cache mirrors
+// the platform's own capture path, and the main owner keeps timing hooks only with the gate off. The
 // presentation-only button-caption hook (OptionButtonCaptions) is not started here; --button-captions covers it.
 // Managed contracts only, no Unity.
 static class VanillaChecks
@@ -90,16 +91,21 @@ static class VanillaChecks
                 "fixture process has no other mod assemblies loaded");
 
             string gameHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(game.Location))).ToLowerInvariant();
-            var build = mod.GetType("CityPerformance.GameBuild", true);
-            bool audited = (bool)AccessTools.Method(build, "Audited").Invoke(null, new object[] { gameHash });
-            Console.WriteLine("GAME " + gameHash + " audited=" + audited + (gameHash == (string)AccessTools.Field(build, "AgentRig3682").GetValue(null) ? " (agent-rig copy of 3682)" : ""));
-            if (audited) {
+            // Set by GateOptions.Apply (Program.cs) from --game-version/--os/--force-unproven; the hash is information only.
+            bool gateOn = (bool)AccessTools.Field(perf, "Verified").GetValue(null);
+            var decision = AccessTools.Field(perf, "Gate").GetValue(null);
+            Console.WriteLine("GAME BigAmbitions.dll SHA-256=" + gameHash + " (information only) gate=" + AccessTools.PropertyGetter(decision.GetType(), "StateName").Invoke(decision, null));
+            PortraitShapeChecks(mod, game, Check);
+            if (gateOn) {
             Load(true);
-            Check(Clean(), "audited build, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
+            Check(Clean(), "gate on, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
             var verified = PatchedBy();
             foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
-                Check(verified.Contains(name), "audited build installs vanilla feature: " + name);
+                Check(verified.Contains(name), "gate on installs vanilla feature: " + name);
             Check(verified.Contains("BackgroundSaves"), "background autosaves install with the release default on");
+            var shape = AccessTools.Field(Feature("PortraitCache"), "shape").GetValue(null);
+            Check(shape != null && Lines.Any(l => l.StartsWith("Active: PortraitGenerator cache", StringComparison.Ordinal) && l.Contains("capture path " + shape)),
+                "portrait cache installs with the capture path read from the game: " + shape);
             var pasteMethod = AccessTools.DeclaredMethod(game.GetType("UI.Smartphone.Apps.BizMan.Schedule.ScheduleDayButton", true), "OnPasteScheduleClick", new[] { typeof(bool) });
             var pasteInfo = Harmony.GetPatchInfo(pasteMethod);
             Check(pasteInfo != null && pasteInfo.Prefixes.Any(p => p.owner == owner.Id) && pasteInfo.Finalizers.Any(p => p.owner == owner.Id),
@@ -114,14 +120,15 @@ static class VanillaChecks
             Check(!(bool)AccessTools.PropertyGetter(Feature("CinematicWorld"), "Active").Invoke(null, null), "camera coverage inactive without the bridge");
             Check(!(bool)AccessTools.Field(perf, "Faulted").GetValue(null), "refill is not marked faulted in a vanilla game");
             Unload();
-            } else Console.WriteLine("SKIP audited-build pass: this reference set is not the audited Windows build");
+            } else Console.WriteLine("SKIP gate-on pass: gate=off for this OS and game version, so the behavior features are not installed");
 
             Load(false);
-            Check(Clean(), "unaudited build (game update): installers withdraw without a failure or exception log");
+            Check(Clean(), "gate off (unproven version or game update): installers withdraw without a failure or exception log");
             var unverified = PatchedBy();
-            Check(unverified.SetEquals(new[] { "FrameTrace", "Timings" }), "unaudited build: CP's main Harmony owner keeps only timing/trace hooks (got: " + string.Join(",", unverified) + ")");
-            Check(Lines.Any(l => l.Contains("Not active: pedestrian refill")) && Lines.Any(l => l.Contains("Not active: midnight cleanup")) && Lines.Any(l => l.Contains("Not active: tree detail")),
-                "unaudited build says which behavioral features stay off");
+            Check(unverified.SetEquals(new[] { "FrameTrace", "Timings" }), "gate off: CP's main Harmony owner keeps only timing/trace hooks (got: " + string.Join(",", unverified) + ")");
+            Check(Lines.Any(l => l.Contains("Not active: pedestrian refill")) && Lines.Any(l => l.Contains("Not active: midnight cleanup")) && Lines.Any(l => l.Contains("Not active: tree detail")) &&
+                Lines.Any(l => l.Contains("Not active: portrait cache (game version gate off)")),
+                "gate off says which behavioral features stay off");
             Unload();
 
             var step = AccessTools.Method(perf, "Step");
@@ -137,5 +144,43 @@ static class VanillaChecks
             Console.WriteLine($"ALL {checks} VANILLA CHECKS PASSED (offline; Unity/Mono loading and the in-game log remain a playtest item)");
         }
         finally { owner.UnpatchAll(owner.Id); fixture.UnpatchAll(fixture.Id); AccessTools.Field(perf, "Verified").SetValue(null, false); }
+    }
+    // PortraitCache.CaptureShape against the game's own CaptureScreenRenderAsync, plus changed bodies that must refuse.
+    // Expected values per OS are the ones docs/reviews/2026-12-16-macos-build.md records for Windows 3682 and the Mac game.
+    static void PortraitShapeChecks(Assembly mod, Assembly game, Action<bool, string> Check)
+    {
+        var generator = game.GetType("Character.Customization.PortraitGenerator", true);
+        var shapeType = mod.GetType("CityPerformance.CaptureShape", true);
+        var read = AccessTools.Method(shapeType, "Read");
+        var capture = AccessTools.DeclaredMethod(generator, "CaptureScreenRenderAsync");
+        int format = Convert.ToInt32(AccessTools.Field(generator, "ReadbackFormat").GetRawConstantValue());
+        int depth = Convert.ToInt32(AccessTools.Field(generator, "DepthBufferBits").GetRawConstantValue());
+        object Read(List<CodeInstruction> code) { var a = new object[] { code, format, depth, null }; return read.Invoke(null, a); }
+        int Get(object shape, string field) => (int)AccessTools.Field(shapeType, field).GetValue(shape);
+        var original = PatchProcessor.GetOriginalInstructions(capture);
+        var actual = Read(original);
+        Check(actual != null, "portrait capture shape recognised in this game: " + actual);
+        string os = GateOptions.Os;
+        if (os == "windows")
+            Check(format == 5 && Get(actual, "TextureFormat") == 5 && Get(actual, "GraphicsFormat") == -1 && Get(actual, "Usage") == -1 && Get(actual, "Depth") == 24,
+                "Windows: RenderTexture(w,h,24), ARGB32 screenshot and readback, no device check (unchanged from 0.6.0 before the fix)");
+        else
+            Check(format == 4 && Get(actual, "TextureFormat") == 4 && Get(actual, "GraphicsFormat") == 4 && Get(actual, "Usage") == 9 && Get(actual, "Depth") == 24,
+                "Mac: RenderTexture(w,h,24,R8G8B8A8_SRGB), RGBA32 screenshot and readback, readback support check with FormatUsage.ReadPixels");
+        bool Refuses(Func<CodeInstruction, bool> pick, Func<List<CodeInstruction>, List<CodeInstruction>> change)
+        {
+            var copy = original.Select(i => new CodeInstruction(i)).ToList();
+            return original.Any(pick) && Read(change(copy)) == null;
+        }
+        bool IsCall(CodeInstruction i, string type, string name) => i.operand is MethodBase m && m.DeclaringType?.FullName == type && m.Name == name;
+        Check(Refuses(i => IsCall(i, "UnityEngine.Rendering.AsyncGPUReadback", "Request"), c => c.Where(i => !IsCall(i, "UnityEngine.Rendering.AsyncGPUReadback", "Request")).ToList()),
+            "body without its AsyncGPUReadback.Request is not mirrored");
+        Check(Refuses(i => IsCall(i, "UnityEngine.RenderTexture", ".ctor"), c => { int at = c.FindIndex(i => IsCall(i, "UnityEngine.RenderTexture", ".ctor")); c.Insert(at, new CodeInstruction(c[at])); return c; }),
+            "body with two RenderTexture constructions is not mirrored");
+        Check(Refuses(i => IsCall(i, "UnityEngine.Texture2D", ".ctor"), c => { int at = c.FindIndex(i => IsCall(i, "UnityEngine.Texture2D", ".ctor")); c[at - 2] = new CodeInstruction(System.Reflection.Emit.OpCodes.Ldc_I4, 63); return c; }),
+            "screenshot format that differs from ReadbackFormat is not mirrored");
+        if (os != "windows")
+            Check(Refuses(i => IsCall(i, "UnityEngine.SystemInfo", "IsFormatSupported"), c => c.Where(i => !IsCall(i, "UnityEngine.SystemInfo", "IsFormatSupported")).ToList()),
+                "half a device check (support flag without format check) is not mirrored");
     }
 }

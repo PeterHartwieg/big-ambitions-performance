@@ -40,7 +40,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: alert optimization (unverified build).");
+                    PerformanceMod.Log("Not active: alert optimization (game version gate off).");
                     return;
                 }
                 var tasksType = typeof(TasksUI);

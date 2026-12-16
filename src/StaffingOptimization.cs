@@ -51,7 +51,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: staffing optimization (unverified build).");
+                    PerformanceMod.Log("Not active: staffing optimization (game version gate off).");
                     return;
                 }
                 var emp = typeof(EmployeeInstance);

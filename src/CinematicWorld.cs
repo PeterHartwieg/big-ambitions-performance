@@ -121,7 +121,7 @@ namespace CityPerformance
             installed = false; Faulted = false;
             try
             {
-                if (!PerformanceMod.Verified || Conflict()) { PerformanceMod.Log("Not active: cinematic coverage (unverified build or conflicting hooks)."); return; }
+                if (!PerformanceMod.Verified || Conflict()) { PerformanceMod.Log("Not active: cinematic coverage (game version gate off or conflicting hooks)."); return; }
                 work = AccessTools.FieldRefAccess<CullingGroupController, Helpers.DistributedWork<ICullable>>("_lodDispatches");
                 items = AccessTools.FieldRefAccess<CullingGroupController, List<ICullable>>("_cullables");
                 pending = AccessTools.FieldRefAccess<CullingGroupController, Dictionary<ICullable, int>>("_pendingBands");

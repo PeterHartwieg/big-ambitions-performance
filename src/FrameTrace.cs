@@ -253,7 +253,7 @@ namespace CityPerformance
             TreeLods.Describe(metadata);
             CinematicWorld.Describe(metadata);
             metadata.Add("utc="+DateTime.UtcNow.ToString("O",CultureInfo.InvariantCulture));
-            metadata.Add("verified_build="+PerformanceMod.Verified+"; zones_requested="+ZoneScheduling.Enabled+"; zones_faulted="+ZoneScheduling.Faulted+"; refill_requested="+PerformanceMod.Smoothing);
+            metadata.Add("verified_build="+PerformanceMod.Verified+"; game_gate="+(PerformanceMod.Gate?.StateName??"unread")+"; game_version="+GameGate.Quote(PerformanceMod.Gate?.Version)+"; game_os="+(PerformanceMod.Gate==null?"unread":GameGate.OsName(PerformanceMod.Gate.Os))+"; zones_requested="+ZoneScheduling.Enabled+"; zones_faulted="+ZoneScheduling.Faulted+"; refill_requested="+PerformanceMod.Smoothing);
             metadata.Add("focused_frames="+focusedFrames.Count+"; mean_ms="+(focusedFrames.Count==0?"NA":(focusedFrames.Sum/focusedFrames.Count).ToString("R",CultureInfo.InvariantCulture))+"; p95_le_ms="+focusedFrames.Percentile(.95)+"; p99_le_ms="+focusedFrames.Percentile(.99)+"; max_ms="+focusedFrames.Max.ToString("R",CultureInfo.InvariantCulture)+"; over50="+focusedFrames.Over50);
             metadata.Add("Hitch file: slowest 128 focused frames over 50ms across this session; selected outliers, not a representative frame distribution. Recorder samples can be delayed. Scope costs are inclusive.");
             try

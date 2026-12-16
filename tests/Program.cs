@@ -4,14 +4,70 @@ class Tests
 {
     static int checks;
     static void Check(bool ok, string text) { checks++; if (!ok) throw new Exception(text); }
+    // The game version gate (Core.cs). Proof data is swapped in a scratch table so these rules hold whatever the
+    // shipped table says; the shipped entry is checked separately against Peter's 16 December 2026 decision.
+    static void GateChecks()
+    {
+        const string current = "Big Ambitions (Build 3682)";
+        var shipped = GameGate.Proofs[current];
+        Check(shipped.Mac != null && shipped.Windows == null, "shipped table: current version has Mac proof, Windows outstanding");
+        foreach (var os in new[] { GameOs.Windows, GameOs.MacOS })
+            Check(GameGate.Decide(os, current, null).State == GateState.Off, "shipped table: current version stays off by default on " + GameGate.OsName(os));
+        var table = (System.Collections.Generic.Dictionary<string, (string Windows, string Mac)>)GameGate.Proofs;
+        var saved = new System.Collections.Generic.Dictionary<string, (string Windows, string Mac)>(table);
+        try
+        {
+            table.Clear();
+            table["Both"] = ("win note", "mac note");
+            table["WinOnly"] = ("win note", null);
+            table["MacOnly"] = (null, "mac note");
+            foreach (var os in new[] { GameOs.Windows, GameOs.MacOS })
+            {
+                string name = GameGate.OsName(os);
+                var both = GameGate.Decide(os, "Both", null);
+                Check(both.State == GateState.On && both.Enabled && both.ProvenWindows && both.ProvenMac && both.MarkerNote == null, "proven on both -> on: " + name);
+                Check(!GameGate.Decide(os, "WinOnly", null).Enabled && !GameGate.Decide(os, "MacOnly", null).Enabled, "proven on one OS only -> off: " + name);
+                Check(GameGate.Decide(os, "Unknown 1.2", null).State == GateState.Off, "unknown version -> off: " + name);
+                Check(GameGate.Decide(os, null, null).State == GateState.Off && GameGate.Decide(os, "", null).State == GateState.Off, "null/empty version -> off: " + name);
+                Check(GameGate.Decide(os, "both", null).State == GateState.Off && GameGate.Decide(os, "Both ", null).State == GateState.Off, "version match is exact: " + name);
+                var forced = GameGate.Decide(os, "MacOnly", "  MacOnly\r\n");
+                Check(forced.State == GateState.Forced && forced.Enabled && forced.MarkerNote == null, "matching marker (trimmed) -> forced: " + name);
+                Check(forced.Warning("abc123").StartsWith("WARNING: UNPROVEN GAME VERSION FORCED", StringComparison.Ordinal) &&
+                    forced.Warning("abc123").Contains("os=" + name) && forced.Warning("abc123").Contains("\"MacOnly\"") && forced.Warning("abc123").Contains("SHA-256=abc123"),
+                    "forced warning names OS, version and DLL hash: " + name);
+                Check(GameGate.Decide(os, "Unknown 1.2", "Unknown 1.2").State == GateState.Forced, "marker forces an unknown version: " + name);
+                var mismatch = GameGate.Decide(os, "MacOnly", "Other");
+                Check(mismatch.State == GateState.Off && mismatch.MarkerNote != null && mismatch.MarkerNote.Contains("does not match"), "mismatching marker -> off with a note: " + name);
+                Check(GameGate.Decide(os, "MacOnly", "macOnly").State == GateState.Off, "marker match is case-sensitive: " + name);
+                foreach (var empty in new[] { "", "   ", "\r\n\t" })
+                {
+                    var d = GameGate.Decide(os, "MacOnly", empty);
+                    Check(d.State == GateState.Off && d.MarkerNote == null, "empty or whitespace-only marker does nothing: " + name);
+                }
+                Check(GameGate.Decide(os, "MacOnly", null).State == GateState.Off, "missing marker -> off: " + name);
+                Check(GameGate.Decide(os, null, "").State == GateState.Off && GameGate.Decide(os, "", "   ").State == GateState.Off &&
+                    GameGate.Decide(os, null, "Both").State == GateState.Off, "marker cannot force an unreadable version: " + name);
+                var ignored = GameGate.Decide(os, "Both", "Both");
+                Check(ignored.State == GateState.On && ignored.MarkerNote != null && ignored.MarkerNote.Contains("already proven"), "marker on a proven version is ignored and says so: " + name);
+            }
+            foreach (var marker in new[] { null, "Both", "MacOnly" })
+            {
+                var d = GameGate.Decide(GameOs.Unsupported, marker == "MacOnly" ? "MacOnly" : "Both", marker);
+                Check(d.State == GateState.Off, "unsupported OS -> off, marker or not");
+            }
+            Check(GameGate.ParseOs("windows") == GameOs.Windows && GameGate.ParseOs("macOS") == GameOs.MacOS && GameGate.ParseOs("linux") == GameOs.Unsupported && GameGate.ParseOs(null) == GameOs.Unsupported, "OS names parse");
+            var line = GameGate.Decide(GameOs.MacOS, "MacOnly", null).Line("GameVersion.GetFullVersionString");
+            Check(line == "Game gate: os=macOS version=\"MacOnly\" (source=GameVersion.GetFullVersionString) proven windows=no mac=yes -> off", "one-line gate log: " + line);
+            Check(GameGate.Decide(GameOs.Windows, null, null).Line("x").Contains("version=<unreadable>"), "unreadable version is named in the gate line");
+        }
+        finally { table.Clear(); foreach (var pair in saved) table[pair.Key] = pair.Value; }
+        Check(GameGate.MarkerFileName == "CityPerformance.force-unproven-game", "marker file name");
+        Console.WriteLine("PASS gate checks");
+    }
     static void Main()
     {
         SaveChecks.Run((ok, label) => { Check(ok, label); Console.WriteLine("PASS save: " + label); });
-        Check(GameBuild.Audited("9427561b81aaab2ada09c22a3c98dd9a4017a65225b389513885bf336852e911"), "audited Windows build 3682 verified");
-        Check(GameBuild.Audited("095db57964c85ebb293067ae4699002b383c6d7cfe81674ce15c58ed9fc628ed"), "agent-rig copy of build 3682 verified");
-        foreach (var other in new[] { null, "", "9427561B81AAAB2ADA09C22A3C98DD9A4017A65225B389513885BF336852E911", "9427561b81aaab2ada09c22a3c98dd9a4017a65225b389513885bf336852e91",
-            " 095db57964c85ebb293067ae4699002b383c6d7cfe81674ce15c58ed9fc628ed", "cbcf1acf37b4b75a740876a91d9093362f13f1042599bb0c8e91a7dabfbbd984", "a06699c98b9a22775c763d0818fec23fd2842592ac3bab125a386bcf4c17951e" })
-            Check(!GameBuild.Audited(other), "any other digest, or none, stays unverified: " + (other ?? "null"));
+        GateChecks();
         var lifetime = new SessionLifetime();
         Check(!lifetime.IsCurrent(0), "no callback before initialization");
         int first = lifetime.Begin();

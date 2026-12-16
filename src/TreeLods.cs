@@ -38,7 +38,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified || start == null || start.IsStatic || start.ReturnType != typeof(void) ||
                     map == null || !map.IsStatic || map.ReturnType != typeof(void) || Conflict())
-                { PerformanceMod.Log("Not active: tree detail (unverified build, signature or conflicting patch)."); return; }
+                { PerformanceMod.Log("Not active: tree detail (game version gate off, signature or conflicting patch)."); return; }
                 groupOf = AccessTools.FieldRefAccess<TreeController, LODGroup>("lodGroup");
                 PerformanceMod.Harmony.Patch(map, postfix: new HarmonyMethod(typeof(TreeLods), nameof(MapChanged)));
                 installed = true;
