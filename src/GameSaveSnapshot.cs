@@ -114,16 +114,20 @@ namespace CityPerformance
         {
             LastForeignReason = null;
             var odin = typeof(SerializationUtility).Assembly;
+            // Odin patches by other owners refuse unless ForeignPatchCatalog.AutosaveOdin accepts the whole set
+            // (today only the agent rig's serialize hold, and only with the rig runtime loaded).
+            var odinPatched = new List<MethodBase>();
             foreach (var method in Harmony.GetAllPatchedMethods())
             {
                 if (method.DeclaringType?.Assembly != odin) continue;
                 var info = Harmony.GetPatchInfo(method);
-                if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id))
-                {
-                    LastForeignReason = "odin-patch " + method.DeclaringType.FullName + "." + method.Name + " owners=" + string.Join(",", info.Owners) +
-                        ForeignPatches.Describe(method, info, p => p.owner != PerformanceMod.Id);
-                    return true;
-                }
+                if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id)) odinPatched.Add(method);
+            }
+            if (odinPatched.Count > 0 &&
+                ForeignPatches.Decide(ForeignPatchCatalog.AutosaveOdin, "AUTOSAVE Odin", odinPatched.ToArray(), out var odinDecision))
+            {
+                LastForeignReason = "odin-patch " + (odinDecision?.Summary ?? "unreadable Odin patch data");
+                return true;
             }
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {

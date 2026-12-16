@@ -278,6 +278,25 @@ static class OptimizationChecks
         check(Run(ForeignPatchCatalog.Portrait, false, rigPortrait).Refused && !Run(ForeignPatchCatalog.Portrait, true, rigPortrait).Refused,
             "rig portrait timing hooks need the agent rig runtime");
 
+        // Persistent City's runtime-built food-contract postfix composes with staffing beside its food-authority prefix.
+        string staffing = ForeignPatchCatalog.Staffing;
+        var resetHooks = Hooks("persistentcity.food-authority", pcAsm, staffing, false).Concat(Hooks("persistentcity.food-contract", pcAsm, staffing, false)).ToArray();
+        check(resetHooks.Length == 2 && resetHooks[1].PatchType == "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes" && !Run(staffing, false, resetHooks).Refused,
+            "Persistent City food-authority and food-contract hooks on BuildingRegistration.Reset compose with staffing");
+        check(Run(staffing, false, Hook("persistentcity.food-contract", pcAsm, "BuildingRegistration.Reset", "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes.Hook20", "postfix")).Refused,
+            "a different food-contract hook on Reset refuses staffing");
+
+        // Odin: only the rig's serialize hold, only with the rig runtime, and only as the whole Odin patch set.
+        string odin = ForeignPatchCatalog.AutosaveOdin;
+        var hold = Hooks(rigOwner, rigAsm, odin, true);
+        check(hold.Length == 1 && hold[0].TargetType == "BinaryDataWriter" && hold[0].Kind == "finalizer", "rig Odin serialize hold is one finalizer on BinaryDataWriter.FlushToStream");
+        check(Run(odin, false, hold).Refused && !Run(odin, true, hold).Refused, "rig Odin serialize hold needs the agent rig runtime");
+        check(Run(odin, true, hold.Concat(new[] { Hook(rigOwner, rigAsm, "BinaryDataWriter.FlushToStream", "AgentRigOps.SaveWorld.PhasePrefix", "prefix") }).ToArray()).Refused,
+            "an extra rig Odin hook refuses");
+        check(Run(odin, true, hold.Concat(new[] { Hook("other.mod", "OtherMod", "SerializationPolicies.get_Unity", "OtherMod.Hooks.Policy", "prefix") }).ToArray()).Refused,
+            "another owner's Odin patch refuses beside the rig hold");
+        check(Run(autosave, true, hold).Refused, "the Odin hold is not accepted on the save-method guard");
+
         // Alternative audited sets for one owner: either exact set composes, a union does not.
         string tick = ForeignPatchCatalog.SmoothSleep, clock = "hart.persistentcity.cityclock.v1";
         var both = new[] { Hook(clock, pcAsm, "GameManager.RunMainGameTick", "PersistentCity.Runtime.NativeCityClock.TickPrefix", "prefix"),

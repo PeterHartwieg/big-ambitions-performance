@@ -132,7 +132,7 @@ namespace CityPerformance
         public const string MidnightFinancial = "midnight.financial", MidnightMoneyUi = "midnight.moneyUi",
             MidnightAdLogo = "midnight.adLogo", MidnightMarket = "midnight.market", Alerts = "alerts", Staffing = "staffing",
             SmoothSleep = "smooth-sleep", CinemaTraffic = "cinema.traffic", CinemaWorld = "cinema.world", CinemaDecals = "cinema.decals",
-            CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", Portrait = "portrait",
+            CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", AutosaveOdin = "autosave.odin", Portrait = "portrait",
             Trees = "trees", Zones = "zones", Cleanup = "cleanup", Refill = "refill";
 
         public const string RigRuntimeAssembly = "AgentTestRuntime";
@@ -165,6 +165,10 @@ namespace CityPerformance
             new AcceptedHookSet(Staffing, "persistentcity.food-authority", "PersistentCity",
                 "Persistent City drains simulator work and records a reset before the native Reset; CP's bracket invalidates the shift index around it",
                 new[] { P("BuildingRegistration.Reset", "PersistentCity.Runtime.NativeFoodOwnership.ResetRegistration") }),
+            // Installed at runtime from Persistent City's FoodContractHookTable (entry 8) once its food market starts.
+            new AcceptedHookSet(Staffing, "persistentcity.food-contract", "PersistentCity",
+                "Persistent City's void postfix only marks its own catalogue entry for the reset registration dirty; it reads no shift state and runs inside CP's bracket",
+                new[] { Po("BuildingRegistration.Reset", "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes.Hook8") }),
 
             // RunMainGameTick: CP caps the step only while the time machine runs. Every other prefix below is either a
             // minimum (order-independent with CP's minimum) or acts only while the time machine is off.
@@ -216,6 +220,11 @@ namespace CityPerformance
                         P("SaveGameManager.Load", "AgentRigOps.SaveWorld.LoadPrefix"), F("SaveGameManager.Load", "AgentRigOps.SaveWorld.PhaseFinalizer"),
                         P("SaveGameManager.LoadAsync", "AgentRigOps.SaveWorld.LoadPrefix"), F("SaveGameManager.LoadAsync", "AgentRigOps.SaveWorld.AsyncFinalizer"),
                         P("SaveGameSerializationHelper.DeserializeBinaryDataAsync", "AgentRigOps.SaveWorld.PhasePrefix"), F("SaveGameSerializationHelper.DeserializeBinaryDataAsync", "AgentRigOps.SaveWorld.AsyncFinalizer") }),
+            // Every Odin method with a foreign patch is one watch set (GameSaveSnapshot.ForeignFormatterOrMultiplayer).
+            new AcceptedHookSet(AutosaveOdin, "agent-rig.save-campaign", "AgentRigOps",
+                "agent rig serialize hold: a void finalizer that acts only while the native SerializeSaveGame runs, which CP's background capture does not call",
+                null,
+                new[] { F("BinaryDataWriter.FlushToStream", "AgentRigOps.SaveWorld.SerializeHoldFinalizer") }),
             new AcceptedHookSet(Portrait, "agent-rig.save-campaign", "AgentRigOps",
                 "agent rig save profiler times the portrait call; its prefix also runs when CP serves a cached portrait",
                 null,

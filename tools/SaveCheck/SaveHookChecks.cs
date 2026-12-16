@@ -135,6 +135,7 @@ static class SaveHookChecks
             Check(!(bool)Call("NeedsValidation", 7) && (bool)Call("NeedsValidation", 8), "new runtime/comparer schema revision requires native comparison");
             Call("OnApplicationQuit"); Check((bool)AccessTools.Field(type, "quitting").GetValue(null), "quit prevents new background jobs");
             GateChecks.Run(mod);
+            RigProfilerChecks.Run(game, mod, Check);
         }
         finally { foreign.UnpatchAll(foreign.Id); owner.UnpatchAll(owner.Id); }
         Console.WriteLine($"PASS {checks} offline save hook checks; no Unity execution");

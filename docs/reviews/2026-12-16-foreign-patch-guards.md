@@ -26,11 +26,13 @@ The refusal reason names the difference, for example `hook set differs from the 
 
 Midnight optimization used to skip install entirely when any of its four groups had a foreign patch. It now installs, and each group (financial, moneyUi, adLogo, market) is switched on or off by its own decision at install and at each city start. A Food Trucks patch on the wage run no longer turns off the market index.
 
-Bakery Help, Hyperreal lamp discovery and the Odin formatter check keep their own rules, which refuse every foreign patch on purpose (legacy HMP conflict refusal and shared generic code). Their disable reason now names each patch in the same format. No decision changed there.
+Bakery Help and Hyperreal lamp discovery keep their own rules, which refuse every foreign patch on purpose (legacy HMP conflict refusal and shared generic code). Their disable reason now names each patch in the same format. No decision changed there. The Odin formatter check used to refuse every foreign Odin patch. It now treats all Odin methods with foreign patches as one watch set under guard `autosave.odin`, whose only entry is the agent rig's serialize hold (see AUTOSAVE below). Every other Odin patch still refuses.
 
 ## How owners were identified
 
 A throwaway Mono.Cecil scanner, kept outside the repo, listed every `Harmony.Patch`/`PatchAll` target and patch method in the rig's ModsLocal DLLs and in the Workshop `FoodTrucks.dll`. I then decompiled the patch methods with ilspycmd and read them against the game's methods. The rig install was only read.
+
+The static scan misses patchers that build their targets from data at runtime. Review found one: Persistent City's `persistentcity.food-contract` patches the 23 entries of `FoodContractHookTable` once its food market starts, and entry 8 is a postfix on `BuildingRegistration.Reset`, which staffing watches (see Staffing). I then read Persistent City's own `NativeHookInventory`, which lists all 10 of its owners and 42 targets, and checked each target against the watched methods. Other mods may build hooks the same way. The rig should dump `Harmony.GetPatchInfo` for every watched method in a fully loaded city and compare it with this document; the new `Foreign patch` log lines give the same information per guard.
 
 Mods with no Harmony use at all: RetailCapacityUpgrades, DynamicRivals, AlcwareSeasons, InternetCafe, Bakery, PolyModsHyperreal, CameraTools, BigCopilotLink, CampaignObjectives, HARTFreeCamera, AgentOverlay.
 
@@ -73,6 +75,8 @@ Food Trucks: prefix `VehicleSchedule.DayTogglePrefix` on `ScheduleDayButton.OnOp
 
 Persistent City (`persistentcity.food-authority`): prefix `NativeFoodOwnership.ResetRegistration` on `BuildingRegistration.Reset`, priority 800. It drains simulator work and records the reset before the native Reset runs, with the schedule not yet changed. CP's bracket invalidates the index around the whole call. **Accept.**
 
+Persistent City (`persistentcity.food-contract`): void postfix `LoadedCatalogueLifecycleMembers+Postfixes.Hook8(BuildingRegistration __instance)` on `BuildingRegistration.Reset`, priority 0, installed at runtime when Persistent City's food market starts (`FoodContractHookTable` entry 8). It calls `FoodContractHintRouter.Registration`, which looks the registration up in Persistent City's own shop map and marks that catalogue entry dirty. It reads no shift or schedule state. As a postfix it runs before CP's `EndScheduleMutation` finalizer, while CP's index is still bypassed for the mutation. **Accept.** Without this entry staffing would have stood down at the first city-start check after the food market attached.
+
 ### Smooth sleep and lights (`GameManager.RunMainGameTick`, `CityBuildingController.UpdateIndoorOutdoorLight`)
 
 CP caps the tick step only while the time machine runs. Its clamp is a minimum, so it commutes with any other minimum.
@@ -91,7 +95,13 @@ Driven Rides: prefix `TrafficFixedPrefix`, postfix `TrafficFixedPostfix`, and wh
 
 ### Cinematic world, decals, population, audio zones; tree detail; stationary scheduling; midnight cleanup; pedestrian refill
 
-No foreign owner found on their watched methods in the rig set. No entries; any foreign patch refuses, now with a log line naming it.
+No entries; any foreign patch refuses, now with a log line naming it. With Persistent City loaded, three of these stand down, as they did before this change, because Persistent City owns the pedestrians there:
+
+- Pedestrian refill: `hart.persistentcity.ambientpedestrians.v1` prefixes `PedestrianSpawner.SetActivePedestrians`. Refill already hands over to Persistent City as soon as its assembly is loaded (`RefillOwnership`), before the patch check.
+- Cinematic population: the same owner prefixes `Pedestrian.ChangeState`.
+- Stationary scheduling: `hart.persistentcity.stationarycrowds.v1` prefixes `StationaryAiSpawner.Spawn`.
+
+These were not audited for composition and stay refused. No other foreign owner was found on the methods these guards watch.
 
 ### Portrait cache (`PortraitGenerator.Create`)
 
@@ -105,8 +115,9 @@ The guarded methods are `SaveGameManager.Save`, `SerializeSaveGame`, `CompressSa
 - Food Trucks test bridge: finalizers `TestBridgeCommands.SerializeFinalizer` (on `SerializeBinaryData`) and `CompressFinalizer` (on `CompressBinaryData`). They only record save results for the bridge, and CP calls them from its worker. They are installed only with the `-foodtrucks-test` command-line flag, in the Workshop build too. **Accept, rig-only.**
 - Persistent City `persistentcity.save-handoff`: prefix `NativeSaveHandOff.SavePrefix` and postfix `SavePostfix` on `Save` (they stay native), and prefix `CompressPrefix` on `CompressBinaryData`, which CP invokes on its worker to splice Persistent City's population payload. All three must be present. **Accept.**
 - `agent-rig.save-campaign` (AgentRigOps): 14 timing hooks on Save, SerializeSaveGame, CompressSaveGame, DeserializeBinaryData, Load, LoadAsync and DeserializeBinaryDataAsync. They swallow their own errors and change no argument or result. `SavePrefix(object __0, string __1)` counts as affecting the original, but CP's own `Begin` prefix is void, so ordering does not matter. **Accept, rig-only.** Note for rig ops: CP background saves rewrite the `SerializeSaveGame` and `CompressSaveGame` call sites, so the rig's phase timings and its serialize/compress hold points are not reached during a CP background save. Ops that depend on those holds need CP AUTOSAVE off.
+- `agent-rig.save-campaign` on Odin: finalizer `SaveWorld.SerializeHoldFinalizer(object __instance)` on `OdinSerializer.BinaryDataWriter.FlushToStream`, installed by the same `TryInstall` ("serialize hold available" in its log line). It returns at once unless the rig's `serializing` flag is set, and only the profiler's `PhasePrefix` on the native `SerializeSaveGame` sets that flag. CP's background capture replaces that call, so during a CP save the finalizer does nothing. During a native save it can sleep the serializing thread at an armed hold point, which is the rig's intent. It is void, takes only `__instance`, and swallows its own errors. **Accept, rig-only**, under guard `autosave.odin`, and only when it is the entire set of foreign Odin patches. The profiler's other hook outside the save methods, `CompressHoldFinalizer` on the `GZipStream(Stream, CompressionLevel)` constructor, is not on any CP-watched method.
 
-Background autosave remains gated on the snapshot shape checks, the Odin formatter check and the multiplayer check, unchanged.
+Background autosave remains gated on the snapshot shape checks, the Odin formatter registration check and the multiplayer check, unchanged. Only the Odin patch check changed, as described above.
 
 ## Post-midnight NRE in `GetEstimatedWeeklyIncome_Patch2`
 
@@ -142,6 +153,8 @@ No CP fix applied. Rig A/B: cold reload the same save with the gate forced and w
 
 ## Tests
 
-`tests/OptimizationChecks.cs` `CheckForeignPatchPolicy` covers: exact sets compose for Food Trucks and Persistent City, with any assembly version; an extra, missing, re-kinded, transpiler, duplicate or retargeted hook refuses; an unknown owner, or an audited owner from another assembly, refuses; one refused owner refuses the guard and both owners are reported; every hook gets a log line; a set audited on one guard refuses on another; the rig save profiler and the Food Trucks bridge hooks refuse without the rig runtime and compose with it; the alternative city clock sets; and a guard with no entries refuses every owner. The SHA-256 checks were removed with the hash allowlist. The complete-group checks remain.
+`tests/OptimizationChecks.cs` `CheckForeignPatchPolicy` covers: exact sets compose for Food Trucks and Persistent City, with any assembly version; an extra, missing, re-kinded, transpiler, duplicate or retargeted hook refuses; an unknown owner, or an audited owner from another assembly, refuses; one refused owner refuses the guard and both owners are reported; every hook gets a log line; a set audited on one guard refuses on another; the rig save profiler and the Food Trucks bridge hooks refuse without the rig runtime and compose with it; the alternative city clock sets; Persistent City's food-authority and food-contract hooks together compose with staffing; the rig's Odin serialize hold composes only with the rig runtime and only alone; and a guard with no entries refuses every owner.
 
-Offline only: `tests/Tests.csproj` 498 checks and `tools/release-checks.sh` pass on this branch. The rig has not yet run this code.
+`tools/SaveCheck --hooks` (`RigProfilerChecks.cs`) adds an integration check against the real game methods. It installs emitted stand-ins with the rig profiler's owner, assembly, type, method names and signatures: the 14 save hooks plus the Odin serialize hold. It then checks that AUTOSAVE and the Odin check refuse without an `AgentTestRuntime` assembly and accept with one, that an extra rig Odin hook or another owner's Odin patch refuses, and that removal leaves the save path clean. On the Mac rig game copy, `AgentTestRuntime` is already loaded by the rig's `Save` guard, so the no-runtime half runs only on the Windows and Mac game copies. Before the fix, the old Odin check refused the profiler's Odin hold in this check regardless of the rig runtime (`odin-patch OdinSerializer.BinaryDataWriter.FlushToStream owners=agent-rig.save-campaign`). The SHA-256 checks were removed with the hash allowlist. The complete-group checks remain.
+
+Offline only: `tests/Tests.csproj` 505 checks and `tools/release-checks.sh` pass on this branch (`SaveCheck --hooks`: 56 on the Windows and Mac game copies, 54 on the Mac rig copy). The rig has not yet run this code.
