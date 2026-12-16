@@ -29,8 +29,13 @@ failed=0
 run() { # run <label> <expected gate word> <command...>
   local label="$1" expect="$2"; shift 2
   local out="$log_dir/$(echo "$label" | tr -c 'A-Za-z0-9' '-').log"
-  if "$@" >"$out" 2>&1 && grep -q "gate=$expect" "$out"; then
+  # A forced run must also log the override warning.
+  if "$@" >"$out" 2>&1 && grep -q "gate=$expect" "$out" &&
+     { [ "$expect" != forced ] || grep -q "WARNING: UNPROVEN GAME VERSION FORCED" "$out"; }; then
     echo "PASS $label ($(grep -E '^(ALL|PASS:? [0-9])' "$out" | tail -1))"
+    # Evidence in the summary: the mod's gate line and, when forced, its warning.
+    grep -m1 "^GATE gate=" "$out" | sed 's/^/  /'  || true
+    grep -m1 "^GATE WARNING: UNPROVEN GAME VERSION FORCED" "$out" | sed 's/^/  /' || true
   else
     echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
   fi
@@ -57,6 +62,7 @@ if "${detail[@]}" "$mac_game" "$dll" --vanilla --game-version "$version" --os ma
    grep -q "PASS gate off: CP's main Harmony owner keeps only timing/trace hooks" "$out" &&
    ! grep -q "gate on installs vanilla feature" "$out"; then
   echo "PASS $label (gate=off, behavior features not installed)"
+  grep -m1 "^GATE gate=" "$out" | sed 's/^/  /' || true
 else
   echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
 fi
