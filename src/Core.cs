@@ -24,9 +24,9 @@ namespace CityPerformance
         internal static readonly IReadOnlyDictionary<string, (string Windows, string Mac)> Proofs =
             new Dictionary<string, (string Windows, string Mac)>(StringComparer.Ordinal)
             {
-                // Windows: outstanding. The earlier Windows rig proof ran the 3682-era build of City Performance,
-                // not this one, on this version with a large save.
-                ["Big Ambitions (Build 3682)"] = (null, "Mac agent rig, large test save, City Performance 0.6.0 version-gate PR (December 2026)"),
+                ["Big Ambitions (Build 3682)"] = (
+                    "Windows PC rig, large test save, City Performance 0.6.0 Windows rig proof PR #15 (December 2026)",
+                    "Mac agent rig, large test save, City Performance 0.6.0 version-gate PR (December 2026)"),
             };
 
         internal static GameOs ParseOs(string name)
@@ -72,7 +72,7 @@ namespace CityPerformance
         internal GateState State;
         internal bool Enabled => State != GateState.Off;
         internal string StateName => State == GateState.On ? "on" : State == GateState.Forced ? "forced" : "off";
-        // The one startup line, e.g. Game gate: os=macOS version="Big Ambitions (Build 3682)" (source=...) proven windows=no mac=yes -> off
+        // The one startup line, e.g. Game gate: os=macOS version="Big Ambitions (Build 3682)" (source=...) proven windows=yes mac=yes -> on
         internal string Line(string source, string osDetail = null) =>
             "Game gate: os=" + GameGate.OsName(Os) + (string.IsNullOrEmpty(osDetail) ? "" : " (" + osDetail + ")") +
             " version=" + GameGate.Quote(Version) + " (source=" + source + ") proven windows=" + (ProvenWindows ? "yes" : "no") +

@@ -3,7 +3,8 @@
 # rig/dev marker: --force-unproven only simulates it inside the check process.
 #   tools/release-checks.sh
 # Inputs (environment, all optional):
-#   CP_GAME_VERSION       game version string to check (default: the current one, as the game shows it)
+#   CP_GAME_VERSION       proven game version string to check (default: the current one, as the game shows it)
+#   CP_UNPROVEN_VERSION   a version string absent from the proof table (default: a made-up build string)
 #   CP_MAC_GAME_MANAGED   scratch copy of the Mac game's Managed folder
 #   CP_MAC_RIG_MANAGED    scratch copy of the Mac agent rig's Managed folder
 #   DOTNET                dotnet executable
@@ -12,6 +13,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 DOTNET="${DOTNET:-dotnet}"
 version="${CP_GAME_VERSION:-Big Ambitions (Build 3682)}"
+unproven="${CP_UNPROVEN_VERSION:-Big Ambitions (Build 0000 release-check unproven)}"
 mac_game="${CP_MAC_GAME_MANAGED:-$HOME/Coding_Projects/.agent-logs/cp-mac-audit/managed-mac-game}"
 mac_rig="${CP_MAC_RIG_MANAGED:-$HOME/Coding_Projects/.agent-logs/cp-mac-audit/managed-mac-rig}"
 refs="build/refs"
@@ -41,31 +43,52 @@ run() { # run <label> <expected gate word> <command...>
   fi
 }
 
-# Windows reference set, forced on this unproven version.
+# Windows reference set on the proven version, without the override: the gate must be on.
 for mode in --vanilla --refill-ownership --slider-labels --button-captions --cinematic; do
-  run "Windows DetailCheck $mode" forced "${detail[@]}" "$refs" "$dll" "$mode" --game-version "$version" --os windows --force-unproven
+  run "Windows DetailCheck $mode" on "${detail[@]}" "$refs" "$dll" "$mode" --game-version "$version" --os windows
 done
-run "Windows SaveCheck --hooks" forced "${save[@]}" "$refs" --hooks "$dll" --game-version "$version" --os windows --force-unproven
+run "Windows SaveCheck --hooks" on "${save[@]}" "$refs" --hooks "$dll" --game-version "$version" --os windows
 
-# Both Mac scratch folders, forced.
+# Both Mac scratch folders on the proven version, without the override.
 for managed in "$mac_game" "$mac_rig"; do
   name="$(basename "$managed")"
-  run "macOS $name DetailCheck --vanilla" forced "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$version" --os macos --force-unproven
-  run "macOS $name SaveCheck --hooks" forced "${save[@]}" "$managed" --hooks "$dll" --game-version "$version" --os macos --force-unproven
+  run "macOS $name DetailCheck --vanilla" on "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$version" --os macos
+  run "macOS $name SaveCheck --hooks" on "${save[@]}" "$managed" --hooks "$dll" --game-version "$version" --os macos
 done
 
-# Without the override: the gate must be off and no behavior feature may install.
-label="macOS managed-mac-game DetailCheck --vanilla without --force-unproven"
-out="$log_dir/no-force.log"
-if "${detail[@]}" "$mac_game" "$dll" --vanilla --game-version "$version" --os macos >"$out" 2>&1 &&
-   grep -q "gate=off" "$out" && grep -q "SKIP gate-on pass" "$out" &&
-   grep -q "PASS gate off: CP's main Harmony owner keeps only timing/trace hooks" "$out" &&
-   ! grep -q "gate on installs vanilla feature" "$out"; then
-  echo "PASS $label (gate=off, behavior features not installed)"
-  grep -m1 "^GATE gate=" "$out" | sed 's/^/  /' || true
-else
-  echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
-fi
+# The proven version installs the behavior features without the override.
+for os in windows macos; do
+  managed="$refs"; [ "$os" = macos ] && managed="$mac_game"
+  label="$os DetailCheck --vanilla on the proven version installs behavior features"
+  out="$log_dir/proven-$os.log"
+  if "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$version" --os "$os" >"$out" 2>&1 &&
+     grep -q "gate=on" "$out" && grep -q "proven windows=yes mac=yes -> on" "$out" &&
+     ! grep -q "SKIP gate-on pass" "$out" && ! grep -q "WARNING: UNPROVEN GAME VERSION FORCED" "$out" &&
+     grep -q "PASS gate on installs vanilla feature: PortraitCache" "$out"; then
+    echo "PASS $label (gate=on)"
+    grep -m1 "^GATE gate=" "$out" | sed 's/^/  /' || true
+  else
+    echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
+  fi
+done
+
+# An unproven version: off without the override (no behavior feature installs), forced with the warning by it.
+for os in windows macos; do
+  managed="$refs"; [ "$os" = macos ] && managed="$mac_game"
+  label="$os DetailCheck --vanilla on an unproven version without --force-unproven"
+  out="$log_dir/unproven-$os.log"
+  if "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$unproven" --os "$os" >"$out" 2>&1 &&
+     grep -q "gate=off" "$out" && grep -q "SKIP gate-on pass" "$out" &&
+     grep -q "PASS gate off: CP's main Harmony owner keeps only timing/trace hooks" "$out" &&
+     ! grep -q "gate on installs vanilla feature" "$out"; then
+    echo "PASS $label (gate=off, behavior features not installed)"
+    grep -m1 "^GATE gate=" "$out" | sed 's/^/  /' || true
+  else
+    echo "FAIL $label (log: $out)"; tail -5 "$out"; failed=1
+  fi
+  run "$os DetailCheck --vanilla on an unproven version with --force-unproven" forced "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$unproven" --os "$os" --force-unproven
+  run "$os SaveCheck --hooks on an unproven version with --force-unproven" forced "${save[@]}" "$managed" --hooks "$dll" --game-version "$unproven" --os "$os" --force-unproven
+done
 
 # Package: the rig/dev marker never ships.
 zip="$(ls build/CityPerformance-*.zip 2>/dev/null | head -1 || true)"
