@@ -221,7 +221,8 @@ namespace CityPerformance
                 if (info == null) continue;
                 if (info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers)
                     .Any(p => p.owner != Owner || !Equals(p.PatchMethod, transpiler) || !Equals(method, scan)))
-                    return "conflicting hook: " + method.DeclaringType.FullName + "." + method.Name;
+                    return "conflicting hook: " + method.DeclaringType.FullName + "." + method.Name +
+                        ForeignPatches.Describe(method, info, p => p.owner != Owner || !Equals(p.PatchMethod, transpiler) || !Equals(method, scan));
             }
             // Mono may share generic code between reference-type instantiations. A hook registered
             // for Light or Renderer is not necessarily listed under HDAdditionalLightData's method.
@@ -230,7 +231,8 @@ namespace CityPerformance
                     (method.DeclaringType == typeof(Object) && (method.Name == "FindObjectsOfType" || method.Name == "FindObjectsByType") ||
                      method.DeclaringType == typeof(Resources) && method.Name == "ConvertObjects") &&
                     Harmony.GetPatchInfo(method)?.Owners.Count > 0)
-                    return "conflicting shared generic query: " + method.DeclaringType.FullName + "." + method.Name;
+                    return "conflicting shared generic query: " + method.DeclaringType.FullName + "." + method.Name +
+                        ForeignPatches.Describe(method, Harmony.GetPatchInfo(method), p => true);
             return null;
         }
 

@@ -51,7 +51,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: staffing optimization (unverified build).");
+                    PerformanceMod.Log("Not active: staffing optimization (game version gate off).");
                     return;
                 }
                 var emp = typeof(EmployeeInstance);
@@ -129,18 +129,8 @@ namespace CityPerformance
             }
         }
 
-        private static bool Conflict()
-        {
-            if (patchedMethods == null) return true;
-            for (int i = 0; i < patchedMethods.Length; i++)
-            {
-                var m = patchedMethods[i];
-                if (m == null) return true;
-                var info = Harmony.GetPatchInfo(m);
-                if (info != null && info.Owners.Any(o => o != PerformanceMod.Id)) return true;
-            }
-            return false;
-        }
+        private static bool Conflict() =>
+            ForeignPatches.Conflict(ForeignPatchCatalog.Staffing, "staffing optimization", patchedMethods);
 
         // Check mainThreadId FIRST so worker threads (e.g. ScheduleAutoFiller) never touch Unity-backed CityEntry.Ready.
         private static bool Active => Thread.CurrentThread.ManagedThreadId == mainThreadId &&
@@ -480,7 +470,7 @@ namespace CityPerformance
             if (installed && Conflict())
             {
                 Faulted = true;
-                PerformanceMod.Log("Staffing optimization disabled: late foreign patch detected.");
+                PerformanceMod.Log("Staffing optimization disabled: late foreign patch detected (owners in the Foreign patch lines above).");
             }
             shiftIndices.Clear();
             Interlocked.Increment(ref scheduleVersion);

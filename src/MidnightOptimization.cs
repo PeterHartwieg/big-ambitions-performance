@@ -50,7 +50,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: midnight optimization (unverified build).");
+                    PerformanceMod.Log("Not active: midnight optimization (game version gate off).");
                     return;
                 }
                 mCreateSummary = AccessTools.DeclaredMethod(typeof(FinancialSummaryHelper), "CreateFinancialSummary", new[] { typeof(int) });
@@ -75,9 +75,11 @@ namespace CityPerformance
                     PerformanceMod.Log("Not active: midnight optimization (game method signatures changed).");
                     return;
                 }
-                if (Conflict())
+                // Each group is judged on its own methods; an accepted owner (ForeignPatchCatalog) does not block it.
+                RevalidateConflicts(false);
+                if (!financialEnabled && !moneyUiEnabled && !adLogoEnabled && !marketEnabled)
                 {
-                    PerformanceMod.Log("Not active: midnight optimization (conflicting patch).");
+                    PerformanceMod.Log("Not active: midnight optimization (conflicting patch on every group).");
                     return;
                 }
 
@@ -115,9 +117,9 @@ namespace CityPerformance
                 PerformanceMod.Harmony.Patch(mGetWeeklyExport,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(GetWeeklyExportPrefix)));
 
-                financialEnabled = moneyUiEnabled = adLogoEnabled = marketEnabled = true;
                 installed = true;
-                PerformanceMod.Log("Active: midnight O(B+T) financial summary, batched Topbar money UI, AdManager logo cache, and indexed market demand; defaults on.");
+                PerformanceMod.Log("Active: midnight O(B+T) financial summary, batched Topbar money UI, AdManager logo cache, and indexed market demand; defaults on" +
+                    "; groups financial=" + financialEnabled + " moneyUi=" + moneyUiEnabled + " adLogo=" + adLogoEnabled + " market=" + marketEnabled + ".");
             }
             catch (Exception e)
             {
@@ -126,32 +128,19 @@ namespace CityPerformance
             }
         }
 
-        private static bool HasForeignPatch(params MethodInfo[] methods)
-        {
-            for (int i = 0; i < methods.Length; i++)
-            {
-                var m = methods[i];
-                if (m == null) return true;
-                var info = Harmony.GetPatchInfo(m);
-                if (info != null && info.Owners.Any(o => o != PerformanceMod.Id)) return true;
-            }
-            return false;
-        }
+        private static bool Group(string guard, params MethodInfo[] methods) =>
+            !ForeignPatches.Conflict(guard, "midnight " + guard.Substring(guard.IndexOf('.') + 1), methods);
 
-        private static bool Conflict() => HasForeignPatch(
-            mCreateSummary, mCreateBizStatement, mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue,
-            mAdHasLogoKey, mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
-
-        private static void RevalidateConflicts()
+        private static void RevalidateConflicts(bool requireInstalled = true)
         {
-            if (!installed) return;
-            financialEnabled = !HasForeignPatch(mCreateSummary, mCreateBizStatement);
-            moneyUiEnabled = !HasForeignPatch(mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue);
-            adLogoEnabled = !HasForeignPatch(mAdHasLogoKey);
-            marketEnabled = !HasForeignPatch(mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
-            if (!financialEnabled || !moneyUiEnabled || !adLogoEnabled || !marketEnabled)
+            if (requireInstalled && !installed) return;
+            financialEnabled = Group(ForeignPatchCatalog.MidnightFinancial, mCreateSummary, mCreateBizStatement);
+            moneyUiEnabled = Group(ForeignPatchCatalog.MidnightMoneyUi, mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue);
+            adLogoEnabled = Group(ForeignPatchCatalog.MidnightAdLogo, mAdHasLogoKey);
+            marketEnabled = Group(ForeignPatchCatalog.MidnightMarket, mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
+            if (requireInstalled && (!financialEnabled || !moneyUiEnabled || !adLogoEnabled || !marketEnabled))
                 PerformanceMod.Log("Midnight optimization late-mod guard: financial=" + financialEnabled +
-                    " moneyUi=" + moneyUiEnabled + " adLogo=" + adLogoEnabled + " market=" + marketEnabled + ".");
+                    " moneyUi=" + moneyUiEnabled + " adLogo=" + adLogoEnabled + " market=" + marketEnabled + " (the Foreign patch lines above name the owners).");
         }
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;

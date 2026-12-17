@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CityPerformance;
 
 static class OptimizationChecks
@@ -20,6 +21,7 @@ static class OptimizationChecks
     internal static void Run(Action<bool, string> check)
     {
         CheckPortraitCache(check);
+        CheckCaptureReadbackPolicy(check);
         CheckAlertCore(check);
         CheckMidnightCore(check);
         CheckStaffingCore(check);
@@ -46,6 +48,25 @@ static class OptimizationChecks
         check(k1 == k2 && k1 != k3, "portrait key deterministic and sensitive to visual age");
         cache.Clear();
         check(cache.Count == 0 && cache.Hits == 0 && cache.Misses == 0, "portrait cache clear resets state");
+    }
+
+    private static void CheckCaptureReadbackPolicy(Action<bool, string> check)
+    {
+        int asked = 0;
+        Func<bool> readable = () => { asked++; return true; }, unreadable = () => { asked++; return false; };
+        check(!CaptureReadbackPolicy.UsesReadback(false, true, readable) && asked == 0,
+            "logo readback: no async support means the game's ReadPixels path, format not queried");
+        check(CaptureReadbackPolicy.UsesReadback(true, false, unreadable) && asked == 0,
+            "logo readback: check off keeps the game's request even for an unreadable format, format not queried");
+        check(CaptureReadbackPolicy.UsesReadback(true, true, readable) && asked == 1,
+            "logo readback: a readable format (Windows logos) keeps the async request");
+        check(!CaptureReadbackPolicy.UsesReadback(true, true, unreadable) && asked == 2,
+            "logo readback: an unreadable format (B8G8R8A8_SRGB on Metal) skips the request that Unity would fail");
+        check(CaptureReadbackPolicy.UsesReadback(true, true, null), "logo readback: no format probe keeps the game's request");
+        bool threw = false;
+        try { CaptureReadbackPolicy.UsesReadback(true, true, () => throw new InvalidOperationException("probe")); }
+        catch (InvalidOperationException) { threw = true; }
+        check(threw, "logo readback: a failing format probe reaches the caller, which keeps the game's value and turns the check off");
     }
 
     private static void CheckAlertCore(Action<bool, string> check)
@@ -206,37 +227,112 @@ static class OptimizationChecks
         check(cache2.CachedCount == 1 && cache2.Disqualified == 0 && ReferenceEquals(snap3.Subtrees[0].Values, snap3.Subtrees[0].Shared), "intra-scope alias stays eligible and preserves identity");
     }
 
+    private static ForeignHook Hook(string owner, string asm, string target, string patch, string kind)
+    {
+        var spec = new HookSpec(target, patch, kind);
+        return new ForeignHook(spec.TargetType, spec.TargetMethod, owner, asm, "1.0.0.0", spec.PatchType, spec.PatchMethod, kind);
+    }
+
+    private static ForeignHook[] Hooks(string owner, string asm, string guard, bool withRig)
+    {
+        var set = ForeignPatchCatalog.All.First(s => s.Guard == guard && s.Owner == owner && s.Assembly == asm);
+        return set.Required.Concat(withRig ? set.RigHooks : new HookSpec[0])
+            .Select(h => new ForeignHook(h.TargetType, h.TargetMethod, owner, asm, "1.0.0.0", h.PatchType, h.PatchMethod, h.Kind)).ToArray();
+    }
+
+    private static void CheckForeignPatchPolicy(Action<bool, string> check)
+    {
+        const string ft = "foodtrucks.mod", ftAsm = "FoodTrucks", pc = "persistentcity.save-handoff", pcAsm = "PersistentCity";
+        const string rigOwner = "agent-rig.save-campaign", rigAsm = "AgentRigOps";
+        string autosave = ForeignPatchCatalog.Autosave;
+        ForeignDecision Run(string guard, bool rig, params ForeignHook[] hooks) => ForeignPatchPolicy.Evaluate(guard, hooks, rig, ForeignPatchCatalog.All);
+
+        // Exact audited hook sets compose, with any assembly version (no hash).
+        var ftSave = Hooks(ft, ftAsm, autosave, false);
+        check(ftSave.Length == 3 && !Run(autosave, false, ftSave).Refused, "Food Trucks exact save hook set composes without the rig");
+        check(!Run(autosave, true, ftSave).Refused, "Food Trucks exact save hook set composes with the rig loaded");
+        var ftOtherVersion = ftSave.Select(h => new ForeignHook(h.TargetType, h.TargetMethod, h.Owner, h.Assembly, "0.11.0.0", h.PatchType, h.PatchMethod, h.Kind)).ToArray();
+        check(!Run(autosave, false, ftOtherVersion).Refused, "Food Trucks update with the same hooks still composes");
+        check(!Run(autosave, false, Hooks(pc, pcAsm, autosave, false)).Refused, "Persistent City exact save hook set composes");
+        check(!Run(autosave, false, ftSave.Concat(Hooks(pc, pcAsm, autosave, false)).ToArray()).Refused, "Food Trucks and Persistent City compose together");
+
+        // Extra, missing, renamed or re-kinded hooks refuse.
+        check(Run(autosave, false, ftSave.Concat(new[] { Hook(ft, ftAsm, "SaveGameSerializationHelper.SerializeBinaryData", "FoodTrucks.NewHook.SerializePrefix", "prefix") }).ToArray()).Refused,
+            "extra Food Trucks hook refuses");
+        check(Run(autosave, false, ftSave.Take(2).ToArray()).Refused, "missing Food Trucks hook refuses");
+        check(Run(autosave, false, ftSave.Select(h => h.PatchMethod == "SerializeFinalizer"
+            ? new ForeignHook(h.TargetType, h.TargetMethod, h.Owner, h.Assembly, h.AssemblyVersion, h.PatchType, h.PatchMethod, "postfix") : h).ToArray()).Refused,
+            "changed patch kind refuses");
+        check(Run(autosave, false, ftSave.Select(h => h.PatchMethod == "SerializeFinalizer"
+            ? new ForeignHook(h.TargetType, h.TargetMethod, h.Owner, h.Assembly, h.AssemblyVersion, h.PatchType, h.PatchMethod, "transpiler") : h).ToArray()).Refused,
+            "transpiler in place of an audited hook refuses");
+        check(Run(autosave, false, ftSave.Concat(new[] { ftSave[0] }).ToArray()).Refused, "duplicate audited hook refuses");
+        check(Run(autosave, false, ftSave.Select(h => new ForeignHook("SaveGameManager", "Save", h.Owner, h.Assembly, h.AssemblyVersion, h.PatchType, h.PatchMethod, h.Kind)).ToArray()).Refused,
+            "audited hooks on another target refuse");
+        var pcSave = Hooks(pc, pcAsm, autosave, false);
+        check(Run(autosave, false, pcSave.Skip(1).ToArray()).Refused, "partial Persistent City group refuses");
+
+        // Unknown owner or assembly refuses, also with an audited hook shape.
+        check(Run(autosave, false, ftSave.Select(h => new ForeignHook(h.TargetType, h.TargetMethod, "other.mod", h.Assembly, h.AssemblyVersion, h.PatchType, h.PatchMethod, h.Kind)).ToArray()).Refused,
+            "unknown Harmony owner refuses");
+        check(Run(autosave, false, ftSave.Select(h => new ForeignHook(h.TargetType, h.TargetMethod, h.Owner, "OtherMod", h.AssemblyVersion, h.PatchType, h.PatchMethod, h.Kind)).ToArray()).Refused,
+            "audited owner from another assembly refuses");
+        var mixed = Run(autosave, false, ftSave.Concat(new[] { Hook("third.party", "ThirdParty", "SaveGameManager.Save", "ThirdParty.Hooks.SavePrefix", "prefix") }).ToArray());
+        check(mixed.Refused && mixed.AcceptedOwners.Count == 1 && mixed.RefusedOwners.Count == 1, "one refused owner refuses the guard and both owners are reported");
+        check(mixed.Lines.Count == 4 && mixed.Lines.All(l => l.Contains("owner=") && l.Contains("asm=") && l.Contains("method=") && l.Contains("kind=")),
+            "every foreign hook gets a log line with owner, assembly, method and kind");
+
+        // Audits are per guard: a set accepted on one guard does not compose on another.
+        check(Run(ForeignPatchCatalog.Alerts, false, ftSave).Refused, "audited save hooks refuse on an unrelated guard");
+
+        // Rig-only owners and rig-only hooks need the agent rig runtime.
+        var rigSave = Hooks(rigOwner, rigAsm, autosave, true);
+        check(rigSave.Length == 14 && Run(autosave, false, rigSave).Refused, "rig save profiler refuses without the agent rig runtime");
+        check(!Run(autosave, true, rigSave).Refused, "rig save profiler composes with the agent rig runtime");
+        check(Run(autosave, true, rigSave.Skip(1).ToArray()).Refused, "rig save profiler with a changed hook set refuses");
+        var ftBridge = Hooks(ft, ftAsm, autosave, true);
+        check(ftBridge.Length == 5 && Run(autosave, false, ftBridge).Refused, "Food Trucks test bridge hooks refuse without the agent rig runtime");
+        check(!Run(autosave, true, ftBridge).Refused, "Food Trucks test bridge hooks compose with the agent rig runtime");
+        check(!Run(autosave, true, ftBridge.Concat(rigSave).Concat(Hooks(pc, pcAsm, autosave, false)).ToArray()).Refused, "full rig save stack composes");
+        var rigPortrait = Hooks(rigOwner, rigAsm, ForeignPatchCatalog.Portrait, true);
+        check(Run(ForeignPatchCatalog.Portrait, false, rigPortrait).Refused && !Run(ForeignPatchCatalog.Portrait, true, rigPortrait).Refused,
+            "rig portrait timing hooks need the agent rig runtime");
+
+        // Persistent City's runtime-built food-contract postfix composes with staffing beside its food-authority prefix.
+        string staffing = ForeignPatchCatalog.Staffing;
+        var resetHooks = Hooks("persistentcity.food-authority", pcAsm, staffing, false).Concat(Hooks("persistentcity.food-contract", pcAsm, staffing, false)).ToArray();
+        check(resetHooks.Length == 2 && resetHooks[1].PatchType == "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes" && !Run(staffing, false, resetHooks).Refused,
+            "Persistent City food-authority and food-contract hooks on BuildingRegistration.Reset compose with staffing");
+        check(Run(staffing, false, Hook("persistentcity.food-contract", pcAsm, "BuildingRegistration.Reset", "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes.Hook20", "postfix")).Refused,
+            "a different food-contract hook on Reset refuses staffing");
+
+        // Odin: only the rig's serialize hold, only with the rig runtime, and only as the whole Odin patch set.
+        string odin = ForeignPatchCatalog.AutosaveOdin;
+        var hold = Hooks(rigOwner, rigAsm, odin, true);
+        check(hold.Length == 1 && hold[0].TargetType == "BinaryDataWriter" && hold[0].Kind == "finalizer", "rig Odin serialize hold is one finalizer on BinaryDataWriter.FlushToStream");
+        check(Run(odin, false, hold).Refused && !Run(odin, true, hold).Refused, "rig Odin serialize hold needs the agent rig runtime");
+        check(Run(odin, true, hold.Concat(new[] { Hook(rigOwner, rigAsm, "BinaryDataWriter.FlushToStream", "AgentRigOps.SaveWorld.PhasePrefix", "prefix") }).ToArray()).Refused,
+            "an extra rig Odin hook refuses");
+        check(Run(odin, true, hold.Concat(new[] { Hook("other.mod", "OtherMod", "SerializationPolicies.get_Unity", "OtherMod.Hooks.Policy", "prefix") }).ToArray()).Refused,
+            "another owner's Odin patch refuses beside the rig hold");
+        check(Run(autosave, true, hold).Refused, "the Odin hold is not accepted on the save-method guard");
+
+        // Alternative audited sets for one owner: either exact set composes, a union does not.
+        string tick = ForeignPatchCatalog.SmoothSleep, clock = "hart.persistentcity.cityclock.v1";
+        var both = new[] { Hook(clock, pcAsm, "GameManager.RunMainGameTick", "PersistentCity.Runtime.NativeCityClock.TickPrefix", "prefix"),
+                           Hook(clock, pcAsm, "GameManager.RunMainGameTick", "PersistentCity.Runtime.NativeCityClock.AccountingPrefix", "prefix") };
+        check(!Run(tick, false, both).Refused && !Run(tick, false, both[1]).Refused, "either audited city clock set composes");
+        check(Run(tick, false, both[0]).Refused, "city clock tick prefix alone is not an audited set");
+        var ftTick = Hooks(ft, ftAsm, tick, false);
+        check(!Run(tick, false, ftTick).Refused && Run(tick, false, Hooks(ft, ftAsm, tick, true)).Refused && !Run(tick, true, Hooks(ft, ftAsm, tick, true)).Refused,
+            "Food Trucks tick hooks compose; its bridge clamp needs the rig");
+        check(Run("unknown.guard", true, ftSave).Refused, "a guard without audits refuses every foreign owner");
+        check(!Run(autosave, false).Refused && Run(autosave, false).Lines.Count == 0, "no foreign hooks: nothing to refuse");
+    }
+
     private static void CheckSaveHookCompat(Action<bool, string> check)
     {
-        const string ftSha = SaveHookCompatCore.AuditedFoodTrucksSha256;
-        const string pcSha = SaveHookCompatCore.AuditedPersistentCitySha256;
-        const string badSha = "0000000000000000000000000000000000000000000000000000000000000000";
-
-        // FoodTrucks audited hooks with exact SHA-256
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "audited FoodTrucks SaveGuard prefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializePrefix", "prefix"), "audited FoodTrucks VehicleTodos prefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.VehicleTodos", "SerializeFinalizer", "finalizer"), "audited FoodTrucks VehicleTodos finalizer allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.TestBridgeCommands", "SerializeFinalizer", "finalizer"), "audited FoodTrucks TestBridge serialize finalizer allowed");
-        check(SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "CompressBinaryData", "FoodTrucks.TestBridgeCommands", "CompressFinalizer", "finalizer"), "audited FoodTrucks TestBridge compress finalizer allowed");
-
-        // PersistentCity audited hooks with exact SHA-256
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "audited PersistentCity SavePrefix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePostfix", "postfix"), "audited PersistentCity SavePostfix allowed");
-        check(SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameSerializationHelper", "CompressBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "CompressPrefix", "prefix"), "audited PersistentCity CompressPrefix allowed");
-
-        // Negative cases (must refuse)
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", badSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unaudited FoodTrucks SHA-256 refused");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", badSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "prefix"), "unaudited PersistentCity SHA-256 refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", null, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "missing SHA-256 refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "transpiler"), "transpiler always refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "innerprefix"), "innerprefix always refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "postfix"), "mismatched patch kind refused for FoodTrucks");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameManager", "Save", "PersistentCity.Runtime.NativeSaveHandOff", "SavePrefix", "postfix"), "mismatched patch kind refused for PersistentCity");
-        check(!SaveHookCompatCore.IsAuditedHook("other.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown Harmony owner refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "OtherMod", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unknown assembly refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameManager", "Save", "FoodTrucks.SaveGuard", "SerializePrefix", "prefix"), "unexpected target method refused");
-        check(!SaveHookCompatCore.IsAuditedHook("foodtrucks.mod", "FoodTrucks", ftSha, "SaveGameSerializationHelper", "SerializeBinaryData", "FoodTrucks.NewHook", "SerializePrefix", "prefix"), "unreviewed FoodTrucks method refused");
-        check(!SaveHookCompatCore.IsAuditedHook("persistentcity.save-handoff", "PersistentCity", pcSha, "SaveGameSerializationHelper", "SerializeBinaryData", "PersistentCity.Runtime.NativeSaveHandOff", "SerializePrefix", "prefix"), "unreviewed PersistentCity hook refused");
+        CheckForeignPatchPolicy(check);
 
         // Complete hook group validation
         check(SaveHookCompatCore.ValidateHookGroups(false, false, false, false, false, false, out _), "empty hook groups allowed");

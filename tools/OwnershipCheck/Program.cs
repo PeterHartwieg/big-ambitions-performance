@@ -39,6 +39,8 @@ object Inert(Type t, int handle)
     AccessTools.Field(t, "m_CachedPtr").SetValue(value, new IntPtr(handle));
     return value;
 }
+// Bakery Help's game side follows City Performance's game version gate: on here, off for --unsupported.
+Set(cp.GetType("CityPerformance.PerformanceMod", true), "Verified", args.Length == 5);
 try
 {
     Reset(bakeryFeature);
@@ -49,10 +51,10 @@ try
     B("Tick");
     if (args.Length == 6)
     {
-        Check(!Active(bakeryFeature) && !(bool)B("HasAnyPatch") && ((string)Get(bakeryFeature, "status")).Contains("unreviewed"), "unsupported native binary set retains original Bakery Help");
+        Check(!Active(bakeryFeature) && !(bool)B("HasAnyPatch") && ((string)Get(bakeryFeature, "status")).Contains("game version gate off"), "game version gate off retains original Bakery Help");
         Console.WriteLine($"ALL {checks} UNSUPPORTED-PLATFORM CHECKS PASSED"); return 0;
     }
-    Check(Active(bakeryFeature) && (bool)B("CanOptimize"), "exact Windows/Bakery identities install with no self-conflict");
+    Check(Active(bakeryFeature) && (bool)B("CanOptimize"), "exact Bakery identity with the gate on installs with no self-conflict");
     var tryApply = (MethodInfo)Get(bakeryFeature, "tryApply");
     var refresh = (MethodInfo)Get(bakeryFeature, "refresh");
     var build = (MethodInfo)Get(bakeryFeature, "loadCategories");
@@ -234,7 +236,7 @@ try
         Check((bool)B("CanOptimize") && (bool)Call(lampFeature, "UseUnsorted"),
             "discovery remains active alongside existing CP behavior and fixed diagnostic hooks");
     }
-    finally { baseOwner.UnpatchAll(baseOwner.Id); Set(performanceMod, "Verified", false); queries.Unpatch(zoneConflict, AccessTools.Method(typeof(Probes), nameof(Probes.ReplaceClock))); queries.Unpatch(AccessTools.Method(performanceMod, "Log"), AccessTools.Method(typeof(Probes), nameof(Probes.CaptureLog))); }
+    finally { baseOwner.UnpatchAll(baseOwner.Id); Set(performanceMod, "Verified", true); /* Bakery Help below still needs the gate on */ queries.Unpatch(zoneConflict, AccessTools.Method(typeof(Probes), nameof(Probes.ReplaceClock))); queries.Unpatch(AccessTools.Method(performanceMod, "Log"), AccessTools.Method(typeof(Probes), nameof(Probes.CaptureLog))); }
 
     var newHmp = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2]));
     var oldHmp = Assembly.Load(File.ReadAllBytes(Path.GetFullPath(args[3])));

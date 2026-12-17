@@ -109,19 +109,12 @@ namespace CityPerformance
                 foreach (var hook in hooks) PerformanceMod.Harmony.Unpatch(target, hook);
             }
         }
-        internal static bool Foreign(MethodBase method)
-        {
-            if (method == null) return true;
-            var info = Harmony.GetPatchInfo(method);
-            if (info != null) foreach (string owner in info.Owners) if (owner != PerformanceMod.Id) return true;
-            return false;
-        }
         internal static void Install()
         {
             installed = false; Faulted = false;
             try
             {
-                if (!PerformanceMod.Verified || Conflict()) { PerformanceMod.Log("Not active: cinematic coverage (unverified build or conflicting hooks)."); return; }
+                if (!PerformanceMod.Verified || Conflict()) { PerformanceMod.Log("Not active: cinematic coverage (game version gate off or conflicting hooks)."); return; }
                 work = AccessTools.FieldRefAccess<CullingGroupController, Helpers.DistributedWork<ICullable>>("_lodDispatches");
                 items = AccessTools.FieldRefAccess<CullingGroupController, List<ICullable>>("_cullables");
                 pending = AccessTools.FieldRefAccess<CullingGroupController, Dictionary<ICullable, int>>("_pendingBands");
@@ -136,7 +129,7 @@ namespace CityPerformance
             }
             catch (Exception e) { UnpatchFeature(typeof(CinematicWorld)); Fail(e); }
         }
-        internal static bool Conflict() => Foreign(dispatch) || Foreign(unregister) || Foreign(dispose) || Foreign(audioPosition) || Foreign(audioLate);
+        internal static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.CinemaWorld, "CINEMA coverage", dispatch, unregister, dispose, audioPosition, audioLate);
         internal static void SetEnabled(bool value) { Enabled = value; PerformanceMod.Log("CINEMA coverage requested=" + value); }
         internal static bool HasRecordingView() { Discover(); return RecordingCamera != null; }
         private static void Discover()

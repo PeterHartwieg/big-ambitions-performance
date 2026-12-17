@@ -40,7 +40,7 @@ namespace CityPerformance
             {
                 if (!PerformanceMod.Verified)
                 {
-                    PerformanceMod.Log("Not active: alert optimization (unverified build).");
+                    PerformanceMod.Log("Not active: alert optimization (game version gate off).");
                     return;
                 }
                 var tasksType = typeof(TasksUI);
@@ -79,16 +79,8 @@ namespace CityPerformance
             }
         }
 
-        private static bool Conflict()
-        {
-            foreach (var m in new[] { mSort, mUpdateTask, mLateUpdate, mCheckTasks, mGetHrPlan })
-            {
-                if (m == null) return true;
-                var info = Harmony.GetPatchInfo(m);
-                if (info != null && info.Owners.Any(o => o != PerformanceMod.Id)) return true;
-            }
-            return false;
-        }
+        private static bool Conflict() =>
+            ForeignPatches.Conflict(ForeignPatchCatalog.Alerts, "alert optimization", mSort, mUpdateTask, mLateUpdate, mCheckTasks, mGetHrPlan);
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
 
@@ -420,7 +412,7 @@ namespace CityPerformance
             if (installed && Conflict())
             {
                 Faulted = true;
-                PerformanceMod.Log("Alert optimization disabled: late foreign patch detected.");
+                PerformanceMod.Log("Alert optimization disabled: late foreign patch detected (owners in the Foreign patch lines above).");
             }
             taskById.Clear();
             hrPlanById.Clear();

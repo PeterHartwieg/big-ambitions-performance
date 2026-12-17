@@ -2,7 +2,10 @@ using System.Reflection;
 using System.Runtime.Loader;
 using HarmonyLib;
 
-if (args.Length < 1) throw new ArgumentException("SaveCheck <Managed>");
+// --game-version <v> --os <windows|macos> [--force-unproven] feed the mod's game version gate (tools/GateOptions.cs).
+// --hooks, --rig-guard and --roundtrip need it on: a proven version, or --force-unproven for an unproven one.
+args = GateOptions.Strip(args);
+if (args.Length < 1) throw new ArgumentException("SaveCheck <Managed> [--hooks|--rig-guard|--roundtrip ...] --game-version <v> --os <windows|macos> [--force-unproven]");
 string managed = Path.GetFullPath(args[0]);
 AssemblyLoadContext.Default.Resolving += (context, name) => {
     if (new[] { "mscorlib", "System", "System.Core", "netstandard" }.Contains(name.Name)) return null;
@@ -15,17 +18,22 @@ var policy = Activator.CreateInstance(game.GetType("Player.SaveSystem.SaveGameSe
 var getMembers = odin.GetType("OdinSerializer.FormatterUtilities").GetMethod("GetSerializableMembers");
 if (args.Length == 3 && args[1] == "--hooks")
 {
-    SaveHookChecks.Run(game, AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2])));
+    var hooksMod = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2]));
+    RequireGateOn(hooksMod);
+    SaveHookChecks.Run(game, hooksMod);
     return;
 }
 if (args.Length == 3 && args[1] == "--rig-guard")
 {
-    RigGuardChecks.Run(game, AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2])));
+    var rigMod = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2]));
+    RequireGateOn(rigMod);
+    RigGuardChecks.Run(game, rigMod);
     return;
 }
 if (args.Length >= 3 && args[1] == "--roundtrip")
 {
     var mod = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(args[2]));
+    RequireGateOn(mod);
     RoundtripChecks.Run(game, odin, mod, args.Skip(3).ToArray());
     return;
 }
@@ -50,3 +58,7 @@ void Walk(Type type) {
 }
 Walk(game.GetType("GameInstance", true));
 foreach(var a in seen.Select(t=>t.Assembly).Distinct()) Console.WriteLine("ASSEMBLY " + a.Location);
+static void RequireGateOn(Assembly mod)
+{
+    if (GateOptions.Apply(mod) == "off") throw new Exception("FAIL the game version gate is off for these inputs; pass a proven version or --force-unproven");
+}

@@ -41,9 +41,12 @@ static class SaveHookChecks
         try
         {
             AccessTools.Field(type, "Enabled").SetValue(null, true);
+            // Program.cs applied the gate (on or forced); switch it off once, then restore that result.
+            bool gateOn = (bool)AccessTools.Field(performance, "Verified").GetValue(null);
+            Check(gateOn, "game version gate is on or forced for these inputs");
             AccessTools.Field(performance, "Verified").SetValue(null, false); Call("Install");
-            Check(!(bool)AccessTools.Field(type, "installed").GetValue(null), "unknown build refuses save hooks");
-            AccessTools.Field(performance, "Verified").SetValue(null, true);
+            Check(!(bool)AccessTools.Field(type, "installed").GetValue(null), "gate off refuses save hooks");
+            AccessTools.Field(performance, "Verified").SetValue(null, gateOn);
             foreign.Patch(save, prefix: new HarmonyMethod(typeof(SaveHookChecks), nameof(Noop)));
             Call("Install"); Check(!(bool)AccessTools.Field(type, "installed").GetValue(null), "foreign save patch refuses installation");
             foreign.UnpatchAll(foreign.Id);
@@ -54,8 +57,13 @@ static class SaveHookChecks
             Check((bool)serializerGuard.Invoke(null, null), "foreign Odin hook is detected");
             Call("Install"); Check(!(bool)AccessTools.Field(type, "installed").GetValue(null), "foreign Odin hook refuses installation");
             foreign.UnpatchAll(foreign.Id);
-            Check(!(bool)serializerGuard.Invoke(null, null), "unpatched audited serializer accepted");
-            Call("Install"); Check((bool)AccessTools.Field(type, "installed").GetValue(null), "audited native save hooks apply");
+            Check(!(bool)serializerGuard.Invoke(null, null), "unpatched serializer accepted");
+            Check((string)AccessTools.Method(snapshot, "CheckShape").Invoke(null, null) == null, "save snapshot shape check passes on this game");
+            AccessTools.Field(performance, "Verified").SetValue(null, false);
+            try { AccessTools.Method(snapshot, "Initialize").Invoke(null, null); Check(false, "snapshot initializes with the gate off"); }
+            catch (TargetInvocationException e) { Check(e.InnerException is NotSupportedException, "snapshot refuses to initialize with the gate off"); }
+            finally { AccessTools.Field(performance, "Verified").SetValue(null, gateOn); }
+            Call("Install"); Check((bool)AccessTools.Field(type, "installed").GetValue(null), "native save hooks apply with the gate on");
             Check(Harmony.GetPatchInfo(save).Transpilers.Any(p => p.PatchMethod == rewrite), "save transpiler installed");
             Check(Harmony.GetPatchInfo(AccessTools.Method(manager, "JoinSaveGameThreads")).Prefixes.Any(p => p.PatchMethod.DeclaringType == type), "join lifetime hook installed");
             Check(Harmony.GetPatchInfo(AccessTools.PropertyGetter(manager, "SavingGameInProgress")).Postfixes.Any(p => p.PatchMethod.DeclaringType == type), "progress completion hook installed");
@@ -127,6 +135,7 @@ static class SaveHookChecks
             Check(!(bool)Call("NeedsValidation", 7) && (bool)Call("NeedsValidation", 8), "new runtime/comparer schema revision requires native comparison");
             Call("OnApplicationQuit"); Check((bool)AccessTools.Field(type, "quitting").GetValue(null), "quit prevents new background jobs");
             GateChecks.Run(mod);
+            RigProfilerChecks.Run(game, mod, Check);
         }
         finally { foreign.UnpatchAll(foreign.Id); owner.UnpatchAll(owner.Id); }
         Console.WriteLine($"PASS {checks} offline save hook checks; no Unity execution");

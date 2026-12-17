@@ -28,7 +28,7 @@ static class CinematicHookChecks
         {
             verified.SetValue(null,false);
             foreach(string f in new[]{"CinematicWorld","CinematicAudioZones","CinematicPopulation","CinematicDecals"})Install(f);
-            Check(!Patched(dispatch,Feature("CinematicWorld")) && !Patched(goal,Feature("CinematicPopulation")),"unverified build cannot install behavioral camera hooks");
+            Check(!Patched(dispatch,Feature("CinematicWorld")) && !Patched(goal,Feature("CinematicPopulation")),"gate off: behavioral camera hooks cannot install");
             verified.SetValue(null,true);
             var foreign=new Harmony("cityperformance.check.cinematic.foreign");
             try
@@ -49,10 +49,10 @@ static class CinematicHookChecks
                 Check(Patched(pair.Item2,Feature(pair.Item1)),"actual Harmony binding: "+pair.Item1+" / "+pair.Item2.Name);
             var external=Assembly.Load("ExternalPlugins");
             foreach(var pair in new[]{("GleyTrafficSystem.TrafficManager","UpdateCamera"),("GleyTrafficSystem.DensityManager","IsPositionOnScreen"),("GleyTrafficSystem.DensityManager","UpdateVehicleDensity")})
-                Check(Patched(AccessTools.DeclaredMethod(external.GetType(pair.Item1,true),pair.Item2),Feature("CinematicTraffic")),"traffic hook and audited field/delegate resolution: "+pair.Item2);
+                Check(Patched(AccessTools.DeclaredMethod(external.GetType(pair.Item1,true),pair.Item2),Feature("CinematicTraffic")),"traffic hook and field/delegate resolution: "+pair.Item2);
             var hdrp=Assembly.Load("Unity.RenderPipelines.HighDefinition.Runtime");
             var decalDistance=AccessTools.PropertyGetter(hdrp.GetType("UnityEngine.Rendering.HighDefinition.DecalSystem",true),"DrawDistance");
-            Check(Patched(decalDistance,Feature("CinematicDecals")),"exact Windows HDRP decal hook binds");
+            Check(Patched(decalDistance,Feature("CinematicDecals")),"HDRP decal hook binds");
             var pop=Feature("CinematicPopulation");
             var a=RuntimeHelpers.GetUninitializedObject(pedestrian);var b=RuntimeHelpers.GetUninitializedObject(pedestrian);
             object[] argsA={a,null},argsB={b,null};

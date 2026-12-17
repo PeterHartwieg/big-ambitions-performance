@@ -73,13 +73,7 @@ namespace CityPerformance
             return code;
         }
 
-        private static bool Conflict()
-        {
-            if (target == null) return true;
-            var info = Harmony.GetPatchInfo(target);
-            if (info != null) foreach (string owner in info.Owners) if (owner != PerformanceMod.Id) return true;
-            return false;
-        }
+        private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.Cleanup, "midnight cleanup deferral", target);
         private static void LowMemory() { pressure = true; }
         internal static bool IsMultiplayerAssembly(string name) => name != null &&
             (name.StartsWith("BigAmbitionsMP", StringComparison.OrdinalIgnoreCase) || name.StartsWith("GoingPublic", StringComparison.OrdinalIgnoreCase));
@@ -113,7 +107,7 @@ namespace CityPerformance
             {
                 if (installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready && !multiplayer)
                 {
-                    if (Conflict()) { Faulted = true; PerformanceMod.Log("Midnight cleanup deferral disabled: foreign patch detected."); }
+                    if (Conflict()) { Faulted = true; PerformanceMod.Log("Midnight cleanup deferral disabled: foreign patch detected (owners in the Foreign patch lines above)."); }
                     else
                     {
                         long memory = Memory();

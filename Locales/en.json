@@ -8,6 +8,7 @@
   "cityperformance:minutes": "{value} min",
   "cityperformance:backgroundsaves": "Background autosaves (experimental; validates first save)",
   "cityperformance:portraitcache": "Cache character portraits and fix save portrait leak (experimental)",
+  "cityperformance:logoreadback": "Skip business-logo GPU readbacks the GPU cannot do (Mac log errors; experimental)",
   "cityperformance:midnightfast": "Optimize midnight calculations and Topbar money UI batching (experimental)",
   "cityperformance:staffingfast": "Optimize staffing, schedules and business alerts (experimental)",
   "cityperformance:smoothsleep": "Smooth sleeping and deferred hourly building lights (experimental)",

@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
-using System.Security.Cryptography;
 using HarmonyLib;
 using OdinSerializer;
 using OdinSerializer.Utilities;
@@ -15,36 +14,49 @@ namespace CityPerformance
     internal static class GameSaveSnapshot
     {
         private static readonly SaveGameSerializationPolicy policy = new SaveGameSerializationPolicy();
-        private static readonly Dictionary<string, string> hashes = new Dictionary<string, string> {
-            // Checked against GameBuild.Audited: build 3682 or its agent-rig copy, which has the same types and fields.
-            { "BigAmbitions", null },
-            { "BigAmbitions.Items", "db07038215ea8ab2430fb942b86a19e93b5fb84f70639d87606b194786d5bab1" },
-            { "DayNightCycle", "28a354809e8c3fdfe24ac601d31afe061816b1bd7c50f4aaa604dd442aa4fd28" },
-            { "HGExtensions", "fafddfadf7aca598343b4679d14bc4e1381153be9a54bf94f35daa6b49b27b38" },
-            { "BigAmbitions.InteriorDesigner", "04bab0df97d0bf7eb4c04b299e1b59bd81c254b5f57e8edca82f661b3ef50c5c" },
-            { "BigAmbitions.Characters", "82864add2ff57fbb68d2933b1abebca89154430e012c224b7ebe37925a306ad8" },
-            { "BigAmbitions.Neighborhoods", "867cb792e3295f9c67cf0a5ec04464546c9bd337fa47a578d30409e03eeb7205" },
-            { "UnityEngine.CoreModule", "5afc743d350e95dc30379a6d2bafa2293b63259acf196fe3f7370f03644ef6f4" },
-            { "OdinSerializer", "ba78fc5cd196cf7c2700e5843974d8442373b290bf34458ea9c9da667a60f27a" }
+        // The assemblies whose record types may appear in the save graph. Which game version may use background
+        // autosaves at all is the game version gate (PerformanceMod.Verified); this set only limits the record types.
+        private static readonly HashSet<string> recordAssemblies = new HashSet<string>(StringComparer.Ordinal) {
+            "BigAmbitions", "BigAmbitions.Items", "DayNightCycle", "HGExtensions", "BigAmbitions.InteriorDesigner",
+            "BigAmbitions.Characters", "BigAmbitions.Neighborhoods", "UnityEngine.CoreModule", "OdinSerializer"
+        };
+        // Odin formatters a field-plan record may resolve to on the worker. Anything else refuses the capture.
+        private static readonly string[] auditedFormatters = {
+            "OdinSerializer.ReflectionFormatter`1", "OdinSerializer.FormatterEmitter+RuntimeEmittedFormatter`1", "OdinSerializer.EmptyTypeFormatter`1", "OdinSerializer.Color32Formatter"
         };
         internal static SaveSnapshotSchema Schema;
         private static readonly HashSet<Type> warmed = new HashSet<Type>();
         internal static void Initialize()
         {
-            foreach (var pair in hashes)
-            {
-                var assembly = Assembly.Load(pair.Key);
-                using (var hash = SHA256.Create())
-                using (var file = File.OpenRead(assembly.Location))
-                {
-                    string digest = BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "").ToLowerInvariant();
-                    if (pair.Value == null ? !GameBuild.Audited(digest) : digest != pair.Value)
-                        throw new NotSupportedException("Unaudited save dependency: " + pair.Key);
-                }
-            }
+            if (!PerformanceMod.Verified) throw new NotSupportedException("Game version gate is off");
+            string shape = CheckShape();
+            if (shape != null) throw new NotSupportedException("Unexpected save shape: " + shape);
             Schema = new SaveSnapshotSchema(Fields, typeof(GameInstance));
             warmed.Clear();
             Schema.Prepare(typeof(GameInstance));
+        }
+        // The members the snapshot and its worker rely on beyond compile-time bindings. Before the game version gate
+        // these were held fixed by assembly digests; now they are checked by shape, and any surprise refuses.
+        internal static string CheckShape()
+        {
+            foreach (var name in recordAssemblies)
+                if (Assembly.Load(name) == null) return "missing assembly " + name;
+            var odin = typeof(SerializationUtility).Assembly;
+            if (!typeof(ISerializationPolicy).IsAssignableFrom(typeof(SaveGameSerializationPolicy)) || typeof(SaveGameSerializationPolicy).GetConstructor(Type.EmptyTypes) == null)
+                return "SaveGameSerializationPolicy is not a constructible Odin policy";
+            var game = typeof(GameInstance);
+            if (!game.IsClass || game.IsAbstract || typeof(UnityEngine.Object).IsAssignableFrom(game) || game.GetConstructor(Type.EmptyTypes) == null)
+                return "GameInstance is not a plain constructible class";
+            var emitted = AccessTools.Field(typeof(FormatterEmitter), "runtimeEmittedAssembly");
+            if (emitted == null || !emitted.IsStatic || !typeof(Assembly).IsAssignableFrom(emitted.FieldType))
+                return "FormatterEmitter.runtimeEmittedAssembly is missing or not a static Assembly";
+            foreach (var name in auditedFormatters)
+                if (odin.GetType(name, false) == null) return "missing Odin formatter " + name;
+            // Enum values are compiled into this assembly; a renumbered enum would silently pick another member.
+            if (Enum.GetName(typeof(DataFormat), DataFormat.Binary) != "Binary" || Enum.GetName(typeof(ErrorHandlingPolicy), ErrorHandlingPolicy.ThrowOnErrors) != "ThrowOnErrors" ||
+                Enum.GetName(typeof(LoggingPolicy), LoggingPolicy.LogWarningsAndErrors) != "LogWarningsAndErrors")
+                return "Odin format or policy enums changed";
+            return null;
         }
         internal static void PrepareWorker()
         {
@@ -70,8 +82,8 @@ namespace CityPerformance
                                     var definition = formatter.IsGenericType ? formatter.GetGenericTypeDefinition() : formatter;
                                     string name = definition.FullName;
                                     if (definition.Assembly != typeof(SerializationUtility).Assembly ||
-                                        !(name == "OdinSerializer.ReflectionFormatter`1" || name == "OdinSerializer.FormatterEmitter+RuntimeEmittedFormatter`1" ||
-                                          name == "OdinSerializer.EmptyTypeFormatter`1" || type == typeof(UnityEngine.Color32) && name == "OdinSerializer.Color32Formatter"))
+                                        !(name == auditedFormatters[0] || name == auditedFormatters[1] ||
+                                          name == auditedFormatters[2] || type == typeof(UnityEngine.Color32) && name == auditedFormatters[3]))
                                         throw new NotSupportedException("Unaudited record formatter: " + type.FullName + " -> " + formatter.FullName);
                                 }
                             }
@@ -84,7 +96,7 @@ namespace CityPerformance
         }
         internal static FieldInfo[] Fields(Type type)
         {
-            if (!hashes.ContainsKey(type.Assembly.GetName().Name) ||
+            if (!recordAssemblies.Contains(type.Assembly.GetName().Name) ||
                 typeof(UnityEngine.Object).IsAssignableFrom(type) ||
                 typeof(ISelfFormatter).IsAssignableFrom(type) || typeof(ISerializable).IsAssignableFrom(type) ||
                 type.Assembly == typeof(UnityEngine.Color32).Assembly && type != typeof(UnityEngine.Color32) ||
@@ -102,15 +114,20 @@ namespace CityPerformance
         {
             LastForeignReason = null;
             var odin = typeof(SerializationUtility).Assembly;
+            // Odin patches by other owners refuse unless ForeignPatchCatalog.AutosaveOdin accepts the whole set
+            // (today only the agent rig's serialize hold, and only with the rig runtime loaded).
+            var odinPatched = new List<MethodBase>();
             foreach (var method in Harmony.GetAllPatchedMethods())
             {
                 if (method.DeclaringType?.Assembly != odin) continue;
                 var info = Harmony.GetPatchInfo(method);
-                if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id))
-                {
-                    LastForeignReason = "odin-patch " + method.DeclaringType.FullName + "." + method.Name + " owners=" + string.Join(",", info.Owners);
-                    return true;
-                }
+                if (info != null && info.Owners.Any(owner => owner != PerformanceMod.Id)) odinPatched.Add(method);
+            }
+            if (odinPatched.Count > 0 &&
+                ForeignPatches.Decide(ForeignPatchCatalog.AutosaveOdin, "AUTOSAVE Odin", odinPatched.ToArray(), out var odinDecision))
+            {
+                LastForeignReason = "odin-patch " + (odinDecision?.Summary ?? "unreadable Odin patch data");
+                return true;
             }
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {

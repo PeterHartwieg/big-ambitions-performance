@@ -12,7 +12,7 @@ You need no other mods. Parts made for other mods start only when those mods are
 If one of those mods updates, that part steps aside and the mod keeps the original behavior until City Performance is updated too.
 
 [h2]Game version[/h2]
-The changes to the game were checked against the current Windows build (3682). On any other build, including the Mac version and the next game update, the game behavior hooks withdraw automatically. Timing and trace tools remain available when enabled; the Hyperreal query can still run on the audited Mac Unity pair. Status and failure lines remain in Player.log even while recurring logging is off.
+City Performance checks your operating system and the game version before it changes anything in the game. Game versions that passed an in-game test on both Windows and Mac get the behavior features on both. On any other version, including the next game update until it has been tested, the game behavior hooks stay off. Timing and trace tools remain available when enabled, and the Hyperreal query can still run. Status and failure lines remain in Player.log even while recurring logging is off.
 
 [h2]Options[/h2]
 Under Settings > Mods > City Performance:
@@ -42,7 +42,7 @@ Under Settings > Mods > City Performance:
 [/list]
 
 [h2]Bug reports[/h2]
-Post bugs in this item's Workshop comments or discussions, one post per problem. Include the mod version, the game build, your other mods and what happened. The City Performance lines in Player.log help most, especially the first one, which shows the version and whether your game build is the audited one.
+Post bugs in this item's Workshop comments or discussions, one post per problem. Include the mod version, the game build, your other mods and what happened. The City Performance lines in Player.log help most, especially the "Game gate" line, which shows your operating system, the game version and whether the behavior features are on.
 
 [h2]Support[/h2]
 The mod is free and stays free. If you'd like to say thanks, you can [url=https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN]support my Big Ambitions projects via PayPal[/url].

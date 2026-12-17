@@ -13,7 +13,7 @@ static class DefaultsChecks
             ["hyperrealdiscovery"] = true, ["bakeryhelp"] = true,
             ["cinematic"] = true, ["cameraaudio"] = true,
             ["cleanup"] = true, ["backgroundsaves"] = true,
-            ["portraitcache"] = true, ["midnightfast"] = true,
+            ["portraitcache"] = true, ["logoreadback"] = true, ["midnightfast"] = true,
             ["staffingfast"] = true, ["smoothsleep"] = true,
             ["diagnostics"] = false, ["trace"] = false,
             ["autoexport"] = false, ["details"] = false
