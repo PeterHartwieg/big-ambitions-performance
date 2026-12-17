@@ -10,9 +10,13 @@ class Tests
     {
         const string current = "Big Ambitions (Build 3682)";
         var shipped = GameGate.Proofs[current];
-        Check(shipped.Mac != null && shipped.Windows == null, "shipped table: current version has Mac proof, Windows outstanding");
+        Check(shipped.Mac != null && shipped.Windows != null, "shipped table: current version has Windows and Mac proof");
         foreach (var os in new[] { GameOs.Windows, GameOs.MacOS })
-            Check(GameGate.Decide(os, current, null).State == GateState.Off, "shipped table: current version stays off by default on " + GameGate.OsName(os));
+        {
+            var d = GameGate.Decide(os, current, null);
+            Check(d.State == GateState.On && d.ProvenWindows && d.ProvenMac && d.MarkerNote == null, "shipped table: current version is on by default on " + GameGate.OsName(os));
+            Check(d.Line("x").EndsWith("proven windows=yes mac=yes -> on", StringComparison.Ordinal), "shipped table: gate line says proven on both: " + GameGate.OsName(os));
+        }
         var table = (System.Collections.Generic.Dictionary<string, (string Windows, string Mac)>)GameGate.Proofs;
         var saved = new System.Collections.Generic.Dictionary<string, (string Windows, string Mac)>(table);
         try
