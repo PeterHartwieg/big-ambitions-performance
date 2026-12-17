@@ -42,7 +42,7 @@ static class VanillaChecks
             (game.GetType("Culling.CullingGroupController", true), "Update", Type.EmptyTypes),
             (Assembly.Load("ExternalPlugins").GetType("GleyTrafficSystem.TrafficManager", true), "FixedUpdate", Type.EmptyTypes),
         };
-        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
+        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
         HashSet<string> PatchedBy()
         {
             var types = new HashSet<string>();
@@ -96,16 +96,21 @@ static class VanillaChecks
             var decision = AccessTools.Field(perf, "Gate").GetValue(null);
             Console.WriteLine("GAME BigAmbitions.dll SHA-256=" + gameHash + " (information only) gate=" + AccessTools.PropertyGetter(decision.GetType(), "StateName").Invoke(decision, null));
             PortraitShapeChecks(mod, game, Check);
+            LogoReadbackChecks(mod, game, Check);
             if (gateOn) {
             Load(true);
             Check(Clean(), "gate on, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
             var verified = PatchedBy();
-            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
+            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
                 Check(verified.Contains(name), "gate on installs vanilla feature: " + name);
             Check(verified.Contains("BackgroundSaves"), "background autosaves install with the release default on");
             var shape = AccessTools.Field(Feature("PortraitCache"), "shape").GetValue(null);
             Check(shape != null && Lines.Any(l => l.StartsWith("Active: PortraitGenerator cache", StringComparison.Ordinal) && l.Contains("capture path " + shape)),
                 "portrait cache installs with the capture path read from the game: " + shape);
+            var logoInfo = Harmony.GetPatchInfo(AccessTools.DeclaredMethod(game.GetType("BusinessLogoGenerator", true), "RequestReadback"));
+            Check(logoInfo != null && logoInfo.Transpilers.Count(p => p.owner == owner.Id) == 1 && logoInfo.Owners.All(o => o == owner.Id) &&
+                Lines.Any(l => l.StartsWith("Active: logo readback check", StringComparison.Ordinal)),
+                "logo readback check installs one transpiler on BusinessLogoGenerator.RequestReadback");
             var pasteMethod = AccessTools.DeclaredMethod(game.GetType("UI.Smartphone.Apps.BizMan.Schedule.ScheduleDayButton", true), "OnPasteScheduleClick", new[] { typeof(bool) });
             var pasteInfo = Harmony.GetPatchInfo(pasteMethod);
             Check(pasteInfo != null && pasteInfo.Prefixes.Any(p => p.owner == owner.Id) && pasteInfo.Finalizers.Any(p => p.owner == owner.Id),
@@ -127,7 +132,7 @@ static class VanillaChecks
             var unverified = PatchedBy();
             Check(unverified.SetEquals(new[] { "FrameTrace", "Timings" }), "gate off: CP's main Harmony owner keeps only timing/trace hooks (got: " + string.Join(",", unverified) + ")");
             Check(Lines.Any(l => l.Contains("Not active: pedestrian refill")) && Lines.Any(l => l.Contains("Not active: midnight cleanup")) && Lines.Any(l => l.Contains("Not active: tree detail")) &&
-                Lines.Any(l => l.Contains("Not active: portrait cache (game version gate off)")),
+                Lines.Any(l => l.Contains("Not active: portrait cache (game version gate off)")) && Lines.Any(l => l.Contains("Not active: logo readback check (game version gate off)")),
                 "gate off says which behavioral features stay off");
             Unload();
 
@@ -145,6 +150,41 @@ static class VanillaChecks
         }
         finally { owner.UnpatchAll(owner.Id); fixture.UnpatchAll(fixture.Id); AccessTools.Field(perf, "Verified").SetValue(null, false); }
     }
+    // LogoReadback.Rewrite against the game's own BusinessLogoGenerator.RequestReadback (the same body on Windows 3682 and
+    // the Mac game): exactly the support read becomes ldarg.0 + UsesReadback, and changed bodies refuse.
+    static void LogoReadbackChecks(Assembly mod, Assembly game, Action<bool, string> Check)
+    {
+        var feature = mod.GetType("CityPerformance.LogoReadback", true);
+        var rewrite = AccessTools.Method(feature, "Rewrite");
+        var uses = AccessTools.Method(feature, "UsesReadback");
+        var method = AccessTools.DeclaredMethod(game.GetType("BusinessLogoGenerator", true), "RequestReadback");
+        bool IsCall(CodeInstruction i, string type, string name) => i.operand is MethodBase m && m.DeclaringType?.FullName == type && m.Name == name;
+        bool IsSupport(CodeInstruction i) => IsCall(i, "UnityEngine.SystemInfo", "get_supportsAsyncGPUReadback");
+        var original = PatchProcessor.GetOriginalInstructions(method);
+        List<CodeInstruction> Rewrite(List<CodeInstruction> code) => ((IEnumerable<CodeInstruction>)rewrite.Invoke(null, new object[] { code })).ToList();
+        var changed = Rewrite(original);
+        int at = original.FindIndex(IsSupport);
+        Check(at > 0 && changed.Count == original.Count + 1 && changed[at].opcode == System.Reflection.Emit.OpCodes.Ldarg_0 &&
+            changed[at + 1].opcode == System.Reflection.Emit.OpCodes.Call && Equals(changed[at + 1].operand, uses) &&
+            Enumerable.Range(0, at).All(i => changed[i].opcode == original[i].opcode && Equals(changed[i].operand, original[i].operand)) &&
+            Enumerable.Range(at + 1, original.Count - at - 1).All(i => changed[i + 1].opcode == original[i].opcode && Equals(changed[i + 1].operand, original[i].operand)),
+            "logo readback rewrite replaces only the supportsAsyncGPUReadback read with UsesReadback(renderTexture)");
+        Check(changed.Count(IsSupport) == 0 && changed.Count(i => IsCall(i, "UnityEngine.Rendering.AsyncGPUReadback", "Request")) == 1,
+            "logo readback rewrite keeps the game's one AsyncGPUReadback.Request");
+        Check(IsSupport(original[at]) && original.Count == changed.Count - 1, "logo readback rewrite never mutates another transpiler's instructions");
+        bool Refuses(Func<List<CodeInstruction>, List<CodeInstruction>> change)
+        {
+            try { Rewrite(change(original.Select(i => new CodeInstruction(i)).ToList())); return false; }
+            catch (TargetInvocationException e) { return e.InnerException is InvalidOperationException; }
+        }
+        Check(Refuses(c => c.Where(i => !IsSupport(i)).ToList()), "logo readback: a body without the support read refuses");
+        Check(Refuses(c => { int i = c.FindIndex(IsSupport); c.Insert(i, new CodeInstruction(c[i])); c.Insert(i + 1, new CodeInstruction(System.Reflection.Emit.OpCodes.Pop)); return c; }),
+            "logo readback: a body with two support reads refuses");
+        Check(Refuses(c => c.Where(i => !IsCall(i, "UnityEngine.Rendering.AsyncGPUReadback", "Request")).ToList()), "logo readback: a body without its AsyncGPUReadback.Request refuses");
+        Check(Refuses(c => { int i = c.FindIndex(IsSupport); c.Insert(i + 1, new CodeInstruction(System.Reflection.Emit.OpCodes.Nop)); return c; }),
+            "logo readback: a support read not stored straight into usesReadback refuses");
+    }
+
     // PortraitCache.CaptureShape against the game's own CaptureScreenRenderAsync, plus changed bodies that must refuse.
     // Expected values per OS are the ones docs/reviews/2026-12-16-macos-build.md records for Windows 3682 and the Mac game.
     static void PortraitShapeChecks(Assembly mod, Assembly game, Action<bool, string> Check)

@@ -88,6 +88,7 @@ The mod is free and stays free. If you'd like to say thanks, you can [url=https:
 [*][b]Persistent City and Food Trucks.[/b] Background autosaves, midnight optimization, staffing, alerts and smooth sleep now work alongside both mods. CP checks which methods each mod hooks, not its file hash, so a Food Trucks update with the same hooks keeps working. The log names every other mod's patch a feature saw and whether it was accepted. Pedestrian refill hands over to Persistent City whichever mod loads first.
 [*][b]Real Life Overhaul 1.0.5.[/b] While RLO's district save holds records, that save uses the game's own save writer instead of a background save.
 [*][b]Windows and Mac.[/b] City Performance now checks the operating system and the game version instead of a single build file. Game versions that passed an in-game test on both Windows and Mac get the behavior features on both.
+[*][b]Business logos on the Mac.[/b] A new option, on by default, skips a GPU readback the Mac cannot do when the game draws a business logo and uses the game's own fallback directly. The logos look the same, and Player.log no longer fills with "B8G8R8A8_SRGB doesn't support ReadPixels" errors, three per new logo.
 [/list]
 [i]These are experiments, and the new features have not had a final in-game check on this exact build yet. If something misbehaves, turn on Performance summaries and disable features one by one. Each new option can be switched off on its own.[/i]
 ```

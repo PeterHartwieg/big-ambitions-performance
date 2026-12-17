@@ -52,6 +52,7 @@ namespace CityPerformance
             });
             Step("preferences", () => BackgroundSaves.Enabled = Pref("backgroundsaves", 1));
             Step("preferences", () => PortraitCache.Enabled = Pref("portraitcache", 1));
+            Step("preferences", () => LogoReadback.Enabled = Pref("logoreadback", 1));
             Step("preferences", () => MidnightOptimization.Enabled = Pref("midnightfast", 1));
             Step("preferences", () => { bool on = Pref("staffingfast", 1); StaffingOptimization.Enabled = on; AlertOptimization.Enabled = on; });
             Step("preferences", () => SmoothSleepAndLights.Enabled = Pref("smoothsleep", 1));
@@ -75,6 +76,7 @@ namespace CityPerformance
             Step("midnight cleanup", () => MidnightCleanup.Install());
             Step("background autosaves", () => BackgroundSaves.Install());
             Step("portrait cache", () => PortraitCache.Install());
+            Step("logo readback check", () => LogoReadback.Install());
             Step("midnight optimization", () => MidnightOptimization.Install());
             Step("alert optimization", () => AlertOptimization.Install());
             Step("staffing optimization", () => StaffingOptimization.Install());
@@ -186,6 +188,7 @@ namespace CityPerformance
                     .AddSlider("cleanupminutes", "cityperformance:cleanupminutes", 1, 10, 5, MidnightCleanup.SetDelayMinutes, "cityperformance:minutes")
                     .AddToggle("backgroundsaves", "cityperformance:backgroundsaves", true, BackgroundSaves.SetEnabled)
                     .AddToggle("portraitcache", "cityperformance:portraitcache", true, PortraitCache.SetEnabled)
+                    .AddToggle("logoreadback", "cityperformance:logoreadback", true, LogoReadback.SetEnabled)
                     .AddToggle("midnightfast", "cityperformance:midnightfast", true, MidnightOptimization.SetEnabled)
                     .AddToggle("staffingfast", "cityperformance:staffingfast", true, x => { StaffingOptimization.SetEnabled(x); AlertOptimization.Enabled = x; })
                     .AddToggle("smoothsleep", "cityperformance:smoothsleep", true, SmoothSleepAndLights.SetEnabled)

@@ -35,7 +35,8 @@ namespace CityPerformance
         private static int cityGeneration;
         private static long nextWriteSeq;
         private static int inFlightWrites;
-        private static long skippedRenders, freshRenders;
+        private static long skippedRenders, freshRenders, readbacks, readbackFailures;
+        private static bool readbackFailureLogged;
 
         internal static void Install()
         {
@@ -213,8 +214,11 @@ namespace CityPerformance
 
             int gen = cityGeneration;
             long reservedSeq = !string.IsNullOrEmpty(savePortraitPath) ? ReserveWriteSeq(savePortraitPath) : 0;
+            readbacks++;
             AsyncGPUReadback.Request(rt, 0, (TextureFormat)shape.TextureFormat, request =>
             {
+                // Counted for the trace even when the city has changed: Unity's own readback message names no owner.
+                if (request.hasError) NoteReadbackFailure(rt);
                 if (gen != cityGeneration || !Enabled || Faulted || !PerformanceMod.Loaded || !CityEntry.Ready)
                     return;
                 if (request.hasError)
@@ -249,6 +253,16 @@ namespace CityPerformance
                 }
             });
             return true;
+        }
+
+        private static void NoteReadbackFailure(RenderTexture rt)
+        {
+            readbackFailures++;
+            if (readbackFailureLogged) return;
+            readbackFailureLogged = true;
+            string format;
+            try { format = rt ? rt.graphicsFormat.ToString() : "released texture"; } catch (Exception e) { format = "unreadable (" + e.GetType().Name + ")"; }
+            PerformanceMod.Log("Portrait cache: a portrait readback failed (render texture " + format + ", capture path " + shape + "); logged once per session, count in the trace.");
         }
 
         // Same construction as the game's capture: (w, h, depth) on Windows, (w, h, depth, GraphicsFormat) on the Mac.
@@ -377,6 +391,8 @@ namespace CityPerformance
             lock (writeLock) latestWriteSeq.Clear();
             skippedRenders = 0;
             freshRenders = 0;
+            readbacks = 0;
+            readbackFailures = 0;
         }
 
         internal static void EndCity()
@@ -399,7 +415,8 @@ namespace CityPerformance
         internal static void Describe(List<string> output)
         {
             output.Add("portrait_cache_requested=" + Enabled + "; installed=" + installed + "; faulted=" + Faulted +
-                "; cached_entries=" + byteCache.Count + "; skipped_renders=" + skippedRenders + "; fresh_renders=" + freshRenders);
+                "; cached_entries=" + byteCache.Count + "; skipped_renders=" + skippedRenders + "; fresh_renders=" + freshRenders +
+                "; readbacks=" + readbacks + "; readback_failures=" + readbackFailures);
         }
     }
     // The formats and device checks of the game's own PortraitGenerator.CaptureScreenRenderAsync, read from its IL.

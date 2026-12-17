@@ -107,4 +107,18 @@ namespace CityPerformance
             return sb.ToString();
         }
     }
+
+    // Whether a capture asks AsyncGPUReadback for its texture. The game asks whenever the device supports async readback;
+    // with the check active, a texture format the device cannot read back (FormatUsage.ReadPixels, the same test Unity
+    // applies before failing the request) goes to the game's own ReadPixels fallback instead. formatReadable is only
+    // evaluated when it can change the answer.
+    public static class CaptureReadbackPolicy
+    {
+        public static bool UsesReadback(bool deviceSupportsAsync, bool checkActive, Func<bool> formatReadable)
+        {
+            if (!deviceSupportsAsync) return false;
+            if (!checkActive || formatReadable == null) return true;
+            return formatReadable();
+        }
+    }
 }

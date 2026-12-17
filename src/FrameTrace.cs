@@ -244,6 +244,7 @@ namespace CityPerformance
             metadata.Add("version=0.4.2; export_reason="+reason+"; session_started_utc="+sessionStartedUtc);
             BackgroundSaves.Describe(metadata);
             PortraitCache.Describe(metadata);
+            LogoReadback.Describe(metadata);
             MidnightOptimization.Describe(metadata);
             AlertOptimization.Describe(metadata);
             StaffingOptimization.Describe(metadata);

@@ -132,7 +132,7 @@ namespace CityPerformance
         public const string MidnightFinancial = "midnight.financial", MidnightMoneyUi = "midnight.moneyUi",
             MidnightAdLogo = "midnight.adLogo", MidnightMarket = "midnight.market", Alerts = "alerts", Staffing = "staffing",
             SmoothSleep = "smooth-sleep", CinemaTraffic = "cinema.traffic", CinemaWorld = "cinema.world", CinemaDecals = "cinema.decals",
-            CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", AutosaveOdin = "autosave.odin", Portrait = "portrait",
+            CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", AutosaveOdin = "autosave.odin", Portrait = "portrait", LogoReadback = "logo-readback",
             Trees = "trees", Zones = "zones", Cleanup = "cleanup", Refill = "refill";
 
         public const string RigRuntimeAssembly = "AgentTestRuntime";

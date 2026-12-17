@@ -21,6 +21,7 @@ static class OptimizationChecks
     internal static void Run(Action<bool, string> check)
     {
         CheckPortraitCache(check);
+        CheckCaptureReadbackPolicy(check);
         CheckAlertCore(check);
         CheckMidnightCore(check);
         CheckStaffingCore(check);
@@ -47,6 +48,25 @@ static class OptimizationChecks
         check(k1 == k2 && k1 != k3, "portrait key deterministic and sensitive to visual age");
         cache.Clear();
         check(cache.Count == 0 && cache.Hits == 0 && cache.Misses == 0, "portrait cache clear resets state");
+    }
+
+    private static void CheckCaptureReadbackPolicy(Action<bool, string> check)
+    {
+        int asked = 0;
+        Func<bool> readable = () => { asked++; return true; }, unreadable = () => { asked++; return false; };
+        check(!CaptureReadbackPolicy.UsesReadback(false, true, readable) && asked == 0,
+            "logo readback: no async support means the game's ReadPixels path, format not queried");
+        check(CaptureReadbackPolicy.UsesReadback(true, false, unreadable) && asked == 0,
+            "logo readback: check off keeps the game's request even for an unreadable format, format not queried");
+        check(CaptureReadbackPolicy.UsesReadback(true, true, readable) && asked == 1,
+            "logo readback: a readable format (Windows logos) keeps the async request");
+        check(!CaptureReadbackPolicy.UsesReadback(true, true, unreadable) && asked == 2,
+            "logo readback: an unreadable format (B8G8R8A8_SRGB on Metal) skips the request that Unity would fail");
+        check(CaptureReadbackPolicy.UsesReadback(true, true, null), "logo readback: no format probe keeps the game's request");
+        bool threw = false;
+        try { CaptureReadbackPolicy.UsesReadback(true, true, () => throw new InvalidOperationException("probe")); }
+        catch (InvalidOperationException) { threw = true; }
+        check(threw, "logo readback: a failing format probe reaches the caller, which keeps the game's value and turns the check off");
     }
 
     private static void CheckAlertCore(Action<bool, string> check)
