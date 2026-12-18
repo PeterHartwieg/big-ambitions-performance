@@ -332,43 +332,4 @@ namespace CityPerformance
         public int Count => buffer.Count;
         public T EntryAt(int index) => buffer[index].Entry;
     }
-
-    // Per-hour scoped snapshot of the active indoor building's dirtiness values so BuildingCleanlinessHelper.RunHourly
-    // skips UpdateDirtinessInCurrentBuilding if and only if no single DirtSpot changed during that hourly tick.
-    public sealed class IndoorDirtSnapshot
-    {
-        private object buildingRef;
-        private object listRef;
-        private readonly List<float> values = new List<float>(256);
-        public bool Active { get; private set; }
-
-        public void Clear()
-        {
-            buildingRef = null;
-            listRef = null;
-            values.Clear();
-            Active = false;
-        }
-
-        public void Capture(object building, object dirtList, int count, Func<int, float> getDirtiness)
-        {
-            buildingRef = building;
-            listRef = dirtList;
-            values.Clear();
-            if (values.Capacity < count) values.Capacity = count;
-            for (int i = 0; i < count; i++) values.Add(getDirtiness(i));
-            Active = true;
-        }
-
-        public bool MatchesUnchanged(object building, object dirtList, int count, Func<int, float> getDirtiness)
-        {
-            if (!Active || !ReferenceEquals(buildingRef, building) || !ReferenceEquals(listRef, dirtList) || values.Count != count)
-                return false;
-            for (int i = 0; i < count; i++)
-            {
-                if (!values[i].Equals(getDirtiness(i))) return false;
-            }
-            return true;
-        }
-    }
 }

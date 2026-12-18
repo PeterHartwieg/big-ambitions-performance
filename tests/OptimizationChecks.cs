@@ -157,25 +157,6 @@ static class OptimizationChecks
         ranker.SortDescending();
         check(ranker.Count == 3 && ranker.EntryAt(0) == "high" && ranker.EntryAt(1) == "mid" && ranker.EntryAt(2) == "low",
             "demand ranker sorts entries descending by precomputed demand");
-
-        // IndoorDirtSnapshot exact per-spot change detection
-        var bldg = new object();
-        var dirtValues = new List<float> { 0f, 12.5f, 3.0f };
-        var snap = new IndoorDirtSnapshot();
-        check(!snap.Active && !snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
-            "inactive indoor dirt snapshot never skips refresh");
-        snap.Capture(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]);
-        check(snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
-            "unchanged indoor dirt list matches snapshot");
-        dirtValues[1] = 12.4f;
-        check(!snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
-            "in-place dirtiness change breaks snapshot match immediately");
-        dirtValues[1] = 12.5f;
-        check(!snap.MatchesUnchanged(new object(), dirtValues, dirtValues.Count, i => dirtValues[i]) &&
-            !snap.MatchesUnchanged(bldg, new List<float> { 0f, 12.5f, 3.0f }, 3, i => dirtValues[i]),
-            "building or list reference swap breaks snapshot match");
-        snap.Clear();
-        check(!snap.Active, "indoor dirt snapshot clears cleanly");
     }
 
     private static void CheckStaffingCore(Action<bool, string> check)

@@ -104,8 +104,9 @@ namespace CityPerformance
     }
 
     // Main-thread capture only. Plans contain metadata, never live game objects.
-    // Every reachable reference object is deep-cloned with MemberwiseClone (never invoking constructors)
-    // and tracked by exact reference identity so Odin ReferenceNode output stays byte-identical.
+    // Every reachable reference object is deep-cloned (via verified unpatched trivial object::.ctor newobj
+    // revalidated before each capture, or MemberwiseClone for all other types) and tracked by exact
+    // reference identity so Odin ReferenceNode output stays byte-identical.
     public sealed class SaveSnapshotSchema
     {
         internal sealed class TypeEntry
@@ -127,22 +128,19 @@ namespace CityPerformance
         private readonly Func<ConstructorInfo, bool> isUnpatchedCtor;
         private readonly Dictionary<Type, bool> inline = new Dictionary<Type, bool>();
         private readonly HashSet<Type> observed = new HashSet<Type>();
+        private readonly HashSet<Type> prepared = new HashSet<Type>();
         private readonly HashSet<Type> verifiedComparers = new HashSet<Type>();
         private readonly HashSet<Type> planning = new HashSet<Type>();
+        private readonly HashSet<ConstructorInfo> emittedConstructors = new HashSet<ConstructorInfo>();
         private readonly Type traceRoot;
         private readonly Dictionary<Type, Func<SaveSnapshotCopy, object, object>> plans = new Dictionary<Type, Func<SaveSnapshotCopy, object, object>>();
         private readonly Dictionary<Type, Delegate> typedLeafCloners = new Dictionary<Type, Delegate>();
         private readonly Dictionary<Type, Func<object, object>> objLeafCloners = new Dictionary<Type, Func<object, object>>();
         private readonly Dictionary<Type, TypeEntry> entries = new Dictionary<Type, TypeEntry>();
-        internal sealed class RefBufferPool
-        {
-            public int[] Buckets;
-            public object Entries;
-        }
         private readonly HashSet<Type> pureLeaves = new HashSet<Type>();
         internal int LastRefCount;
-        internal RefBufferPool PooledRefBuffers;
-        public void ClearPooledBuffers() { System.Threading.Interlocked.Exchange(ref PooledRefBuffers, null); LastRefCount = 0; }
+        public void ResetSizeHint() { LastRefCount = 0; }
+        public IEnumerable<ConstructorInfo> EmittedConstructors => emittedConstructors;
         private static readonly ConstructorInfo objectCtor = typeof(object).GetConstructor(Type.EmptyTypes);
         private static readonly MethodInfo memberwiseClone = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly Func<object, object> shallowCopy = CreateShallowCopy();
@@ -339,6 +337,7 @@ namespace CityPerformance
                         if (!t.IsValueType) pureLeaves.Add(t);
                         if (safeTrivialCtor && !t.IsValueType && inlineFields.Count <= 16)
                         {
+                            emittedConstructors.Add(defaultCtor);
                             var typedMethod = new DynamicMethod("SaveSnapshotLeaf_" + t.Name, t, new[] { t }, typeof(SaveSnapshotSchema), true);
                             var lil = typedMethod.GetILGenerator();
                             var dst = lil.DeclareLocal(t);
@@ -403,6 +402,7 @@ namespace CityPerformance
                         il.Emit(OpCodes.Stloc, src);
                         if (safeTrivialCtor && inlineFields.Count <= 24)
                         {
+                            emittedConstructors.Add(defaultCtor);
                             il.Emit(OpCodes.Newobj, defaultCtor);
                             il.Emit(OpCodes.Stloc, dst);
                             foreach (var f in inlineFields)
@@ -524,8 +524,9 @@ namespace CityPerformance
         public void Prepare(Type type)
         {
             if (Atomic(type)) { observed.Add(type); return; }
-            if (plans.ContainsKey(type) || type.IsAbstract || type.IsInterface || typeof(Delegate).IsAssignableFrom(type)) return;
+            if (type.IsAbstract || type.IsInterface || typeof(Delegate).IsAssignableFrom(type)) return;
             if (Nullable.GetUnderlyingType(type) is Type underlying) { Prepare(underlying); return; }
+            if (!prepared.Add(type)) return;
             Plan(type);
             if (type.IsArray) Prepare(type.GetElementType());
             else if (IsContainer(type) || type.IsGenericType && type.Assembly == typeof(Tuple<,>).Assembly)
@@ -824,22 +825,9 @@ namespace CityPerformance
                 long target = Math.Min((long)hint + 64, 4194304);
                 while (size < target) { size <<= 1; shift--; }
             }
-            var pooled = System.Threading.Interlocked.Exchange(ref schema.PooledRefBuffers, null);
-            if (pooled != null && pooled.Buckets != null && pooled.Entries is RefEntry[] pooledEntries && pooled.Buckets.Length >= size && pooledEntries.Length == pooled.Buckets.Length)
-            {
-                refBuckets = pooled.Buckets;
-                refEntries = pooledEntries;
-                int s = refBuckets.Length;
-                int sh = 32;
-                while (s > 1) { s >>= 1; sh--; }
-                refBucketShift = sh;
-            }
-            else
-            {
-                refBuckets = new int[size];
-                refEntries = new RefEntry[size];
-                refBucketShift = shift;
-            }
+            refBuckets = new int[size];
+            refEntries = new RefEntry[size];
+            refBucketShift = shift;
             if (cache != null)
             {
                 int scopeCap = initialCapacity > 0 ? Math.Min(Math.Max(initialCapacity, 256), 262144) : 256;
@@ -975,25 +963,6 @@ namespace CityPerformance
                 return result;
             }
             finally { depth--; }
-        }
-
-        // Clears all object references from the tracking map and returns its backing arrays to the schema's
-        // single-slot scratch pool so subsequent captures avoid LOH allocations and Gen2 GC pauses.
-        public void ReleaseBuffers()
-        {
-            if (refBuckets == null || refEntries == null) return;
-            var buckets = refBuckets;
-            var entries = refEntries;
-            int used = refCount;
-            refBuckets = null;
-            refEntries = null;
-            refCount = 0;
-            if (entries.Length <= 2097152)
-            {
-                Array.Clear(entries, 0, used);
-                Array.Clear(buckets, 0, buckets.Length);
-                System.Threading.Interlocked.Exchange(ref schema.PooledRefBuffers, new SaveSnapshotSchema.RefBufferPool { Buckets = buckets, Entries = entries });
-            }
         }
 
         internal List<T> CopyInlineListField<T>(List<T> source)

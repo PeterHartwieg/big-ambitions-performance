@@ -143,7 +143,7 @@ namespace CityPerformance
         {
             try
             {
-                if (!Conflict() && !GameSaveSnapshot.ForeignFormatterOrMultiplayer()) return true;
+                if (!Conflict() && !GameSaveSnapshot.ForeignFormatterOrMultiplayer() && !GameSaveSnapshot.HasPatchedEmittedConstructor()) return true;
                 string detail = SaveHookCompat.LastReason ?? GameSaveSnapshot.LastForeignReason ?? "unknown";
                 Faulted = true; PerformanceMod.Log("AUTOSAVE disabled: foreign save patch/formatter or multiplayer (" + detail + ").");
             }
@@ -214,7 +214,6 @@ namespace CityPerformance
                     finally
                     {
                         lastCaptureObjects = copier.TrackedAliasCount;
-                        copier.ReleaseBuffers();
                         if (todosStripped)
                         {
                             try { SaveHookCompat.EndCapture(source, todoState, captureEx); }
@@ -486,11 +485,11 @@ namespace CityPerformance
         }
         internal static bool NeedsValidation(int revision) => !validated || revision != validatedRevision;
         internal static void OnApplicationQuit() { quitting = true; Drain(); }
-        internal static void Stop() { lastCaptureObjects = 0; GameSaveSnapshot.Schema?.ClearPooledBuffers(); Drain(); installed = false; validated = false; validatedRevision = 0; }
+        internal static void Stop() { lastCaptureObjects = 0; GameSaveSnapshot.Schema?.ResetSizeHint(); Drain(); installed = false; validated = false; validatedRevision = 0; }
         internal static void StartCity()
         {
             lastCaptureObjects = 0;
-            GameSaveSnapshot.Schema?.ClearPooledBuffers();
+            GameSaveSnapshot.Schema?.ResetSizeHint();
             Drain();
             reports.Clear();
             validated = false;

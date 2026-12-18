@@ -132,7 +132,7 @@ namespace CityPerformance
         public const string MidnightFinancial = "midnight.financial", MidnightMoneyUi = "midnight.moneyUi",
             MidnightAdLogo = "midnight.adLogo", MidnightMarket = "midnight.market",
             MidnightOrderHistory = "midnight.orderHistory", MidnightCompetition = "midnight.competition",
-            HourlyPricing = "hourly.pricing", HourlyFoodDelivery = "hourly.foodDelivery", HourlyCleanliness = "hourly.cleanliness",
+            HourlyPricing = "hourly.pricing", HourlyFoodDelivery = "hourly.foodDelivery",
             Alerts = "alerts", Staffing = "staffing",
             SmoothSleep = "smooth-sleep", CinemaTraffic = "cinema.traffic", CinemaWorld = "cinema.world", CinemaDecals = "cinema.decals",
             CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", AutosaveOdin = "autosave.odin", Portrait = "portrait", LogoReadback = "logo-readback",

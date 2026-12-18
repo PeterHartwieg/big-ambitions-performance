@@ -79,7 +79,14 @@ static class CleanupChecks
             "64 MiB growth above the post-dip low-water mark triggers early hidden sweep despite staying below initial load peak");
         check(batch.Due(140, dippedMem + CleanupPlan.GrowthLimitBytes, false, false, false) == CleanupReason.MemoryPressure,
             "256 MiB growth above the post-dip low-water mark triggers immediate pressure despite staying below initial load peak");
-        batch.Request(2200,baseMem);
+        // Post-sweep baseline reset: legitimate city growth after a sweep resets the baseline so steady play does not loop in pressure.
+        batch.Clear();
+        long postSweepMem = dippedMem + (200L * 1024 * 1024);
+        batch.ObserveBaseline(postSweepMem);
+        batch.Request(200, postSweepMem);
+        check(batch.Due(260, postSweepMem + (60L * 1024 * 1024), true, false, false) == CleanupReason.None &&
+            batch.Due(260, postSweepMem + CleanupPlan.MinimumEffectiveGrowthBytes, true, false, false) == CleanupReason.Hidden,
+            "completed sweep resets low-water baseline to post-sweep memory for subsequent growth checks");
         batch.Clear();
         batch.Request(2200,baseMem);
         check(batch.Due(2199,baseMem,false,false,false)==CleanupReason.Deadline,"clock rollback still cannot strand a batched request");

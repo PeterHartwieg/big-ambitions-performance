@@ -153,6 +153,9 @@ internal static class SaveChecks
         public int Id;
         public List<RecursiveListNode> Children;
     }
+    private sealed class WarmLeaf { public int Code; }
+    private sealed class WarmInner { public WarmLeaf Leaf; }
+    private sealed class WarmOuter { public List<WarmInner> Items; }
     private sealed class FastRoot
     {
         public FastLeaf SharedLeafA;
@@ -244,6 +247,14 @@ internal static class SaveChecks
         check(!ReferenceEquals(snap.Tree, treeRoot) &&
             ReferenceEquals(snap.Tree.Children[0].Children[0], snap.Tree),
             "self-referential list type plans without stack overflow and preserves cycle identity");
+
+        // Prepare() must recurse into nested declared fields even when eager IsPureLeaf planning planned an intermediate list element.
+        var warmSchema = new SaveSnapshotSchema(
+            t => t.Assembly == typeof(SaveChecks).Assembly ? t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null);
+        warmSchema.Prepare(typeof(WarmOuter));
+        var warmCopy = (WarmOuter)new SaveSnapshotCopy(warmSchema).Copy(new WarmOuter { Items = new List<WarmInner> { new WarmInner { Leaf = new WarmLeaf { Code = 7 } } } });
+        check(warmSchema.WarmTypes.Contains(typeof(WarmLeaf)) && warmSchema.EmittedConstructors.Any(c => c.DeclaringType == typeof(WarmLeaf)) && warmCopy.Items[0].Leaf.Code == 7,
+            "Prepare() warms nested declared types behind list elements and tracks emitted constructors for revalidation");
 
         // Freshly allocated non-singleton stateful comparer sharing StringComparer.Ordinal's runtime type must be refused.
         var ordinalType = StringComparer.Ordinal.GetType();
