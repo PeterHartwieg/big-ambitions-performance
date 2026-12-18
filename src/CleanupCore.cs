@@ -3,10 +3,14 @@ namespace CityPerformance
 {
     public enum CleanupReason { None, Hidden, MemoryPressure, Deadline, MemoryUnavailable }
 
-    // Memory-aware bounded cleanup batch. Avoids running Unity's ~1s Resources.UnloadUnusedAssets
-    // full-heap scan during active city play when allocated memory has stayed flat, while still
-    // sweeping promptly on real memory growth (>= 64 MiB at hidden/deadline, >= 256 MiB immediately),
-    // OS low-memory signals, unavailable telemetry, clock rollbacks, or city unload.
+    // Memory-aware bounded cleanup batch. Enforces DelaySeconds as an honest maximum wait ceiling
+    // to guard against unmeasured VRAM/native allocations, while tracking a low-water memory baseline:
+    // - Emergency (>= 256 MiB growth above low-water, OS low-memory, or >= 80% RAM): sweep immediately.
+    // - First half of window (0 .. DelaySeconds/2): sweep on hidden screens only if growth >= 64 MiB
+    //   (avoiding wasted ~800ms sleep-fade stalls for a handful of assets on flat heaps).
+    // - Second half of window (DelaySeconds/2 .. DelaySeconds): drain on the next hidden screen so
+    //   routine backstop sweeps land behind sleep/loading screens rather than active gameplay.
+    // - At DelaySeconds (hard ceiling), clock rollback, unavailable telemetry, or city unload: sweep.
     public sealed class CleanupPlan
     {
         public const double MinimumDelaySeconds = 60, DefaultDelaySeconds = 1800, MaximumDelaySeconds = 3600;
@@ -19,7 +23,7 @@ namespace CityPerformance
         public long MemoryAtRequest { get; private set; }
         public long BaselineMemory { get; private set; }
         public long RequestsInBatch { get; private set; }
-        public long SkippedFlatHeap { get; private set; }
+        public long SkippedFlatHidden { get; private set; }
 
         public void SetDelaySeconds(double value)
         {
@@ -36,7 +40,7 @@ namespace CityPerformance
         public bool Request(double now, long memory)
         {
             if (double.IsNaN(now) || double.IsInfinity(now) || now < 0 || memory <= 0) throw new ArgumentOutOfRangeException();
-            if (BaselineMemory <= 0) BaselineMemory = memory;
+            if (BaselineMemory <= 0 || memory < BaselineMemory) BaselineMemory = memory;
             if (Pending) { if (RequestsInBatch < long.MaxValue) RequestsInBatch++; return false; }
             Pending = true; RequestedAt = now; DeadlineAt = now + DelaySeconds;
             MemoryAtRequest = memory; RequestsInBatch = 1; return true;
@@ -46,20 +50,17 @@ namespace CityPerformance
         {
             if (!Pending || busy) return CleanupReason.None;
             if (memory <= 0) return CleanupReason.MemoryUnavailable;
-            long baseline = BaselineMemory > 0 ? Math.Min(BaselineMemory, MemoryAtRequest) : MemoryAtRequest;
+            // Track low-water mark so an elevated post-load reading cannot mask subsequent growth after a GC drop.
+            if (BaselineMemory <= 0 || memory < BaselineMemory) BaselineMemory = memory;
+            long baseline = Math.Min(BaselineMemory, MemoryAtRequest);
             if (pressure || memory >= baseline && memory - baseline >= GrowthLimitBytes) return CleanupReason.MemoryPressure;
-            if (double.IsNaN(now) || double.IsInfinity(now) || now < RequestedAt) return CleanupReason.Deadline;
+            if (double.IsNaN(now) || double.IsInfinity(now) || now < RequestedAt || now >= DeadlineAt) return CleanupReason.Deadline;
+            if (!hidden) return CleanupReason.None;
             bool worthSweeping = memory >= baseline && memory - baseline >= MinimumEffectiveGrowthBytes;
-            if (now >= DeadlineAt)
-            {
-                if (worthSweeping) return CleanupReason.Deadline;
-                // Heap stayed flat (< 64 MiB growth): roll the check window forward rather than stalling
-                // for ~1s to reclaim kilobytes, while remaining armed for pressure or unload.
-                if (SkippedFlatHeap < long.MaxValue) SkippedFlatHeap++;
-                DeadlineAt = now + DelaySeconds;
-                return CleanupReason.None;
-            }
-            return hidden && worthSweeping ? CleanupReason.Hidden : CleanupReason.None;
+            bool inHiddenDrainWindow = (now - RequestedAt) >= (DeadlineAt - RequestedAt) * 0.5;
+            if (worthSweeping || inHiddenDrainWindow) return CleanupReason.Hidden;
+            if (SkippedFlatHidden < long.MaxValue) SkippedFlatHidden++;
+            return CleanupReason.None;
         }
 
         public void Clear()
@@ -71,7 +72,7 @@ namespace CityPerformance
         {
             Clear();
             BaselineMemory = 0;
-            SkippedFlatHeap = 0;
+            SkippedFlatHidden = 0;
         }
     }
 }

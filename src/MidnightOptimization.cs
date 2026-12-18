@@ -36,14 +36,12 @@ namespace CityPerformance
         private static MethodInfo mAdHasLogoKey;
         private static MethodInfo mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport;
         private static MethodInfo mGetBizSales, mGetBizPurchases;
-        private static MethodInfo mCreateDailyOrderHistory;
-        private static MethodInfo mGetItemsOrderedByDemand;
+        private static MethodInfo mCreateDailyOrderHistory, mAddOrderHour, mAddOrderSales;
+        private static MethodInfo mGetItemsOrderedByDemand, mGetItemDemand;
         private static FieldInfo fSortedMarketEntries, fSortedDemandedItems;
-        private static MethodInfo mPricingRunHourly, mBuildLowestRivalPrices;
-        private static MethodInfo mFoodDeliveryRunHourly, mRefreshOfferPresentation;
-        private static MethodInfo mGetCleanliness, mSimulateCleaning, mApplyDirt, mSetDirtiness, mSetRandomDirtiness;
+        private static MethodInfo mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mGetItemsForSale;
+        private static MethodInfo mFoodDeliveryRunHourly, mRefreshOfferPresentation, mMapApplyFilters, mRefreshWarningIcons;
         private static MethodInfo mCleanlinessRunHourly, mUpdateIndoorDirtiness;
-        private static FieldInfo fCleanlinessRegistration;
 
         private static readonly MoneyBatchScope moneyBatch = new MoneyBatchScope();
         private static readonly BusinessExpenseIndex<Address> expenseIndex = new BusinessExpenseIndex<Address>();
@@ -59,15 +57,16 @@ namespace CityPerformance
 
         private static readonly OrderHistoryAccumulator orderHistoryAcc = new OrderHistoryAccumulator();
         private static readonly DemandRanker<ProductMarketEntry> demandRanker = new DemandRanker<ProductMarketEntry>();
-        private static readonly Dictionary<string, Dictionary<string, float>> rivalPricesByNeighborhood = new Dictionary<string, Dictionary<string, float>>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, List<(BuildingRegistration Reg, List<string> Items)>> rivalCandidatesByNeighborhood =
+            new Dictionary<string, List<(BuildingRegistration, List<string>)>>(StringComparer.Ordinal);
         private static bool pricingBatchActive;
         private static bool inFoodDeliveryHourly;
         private static readonly List<FoodDeliveryOffer> foodOfferSnapshot = new List<FoodDeliveryOffer>(16);
-        private static readonly ConditionalWeakTable<BuildingRegistration, CleanlinessCacheEntry> cleanlinessCache = new ConditionalWeakTable<BuildingRegistration, CleanlinessCacheEntry>();
+        private static readonly IndoorDirtSnapshot indoorDirtSnapshot = new IndoorDirtSnapshot();
         private static bool inCleanlinessHourly;
 
         private static long adCacheHits, financialIndexed, marketBatches, topbarBatchesCoalesced;
-        private static long orderHistoriesFast, competitionSortsFast, pricingScansShared, foodRefreshesSkipped, cleanlinessCacheHits, indoorDirtSkips;
+        private static long orderHistoriesFast, competitionSortsFast, pricingScansShared, foodRefreshesSkipped, indoorDirtSkips;
 
         internal static void Install()
         {
@@ -97,21 +96,22 @@ namespace CityPerformance
                 mGetWeeklyExport = AccessTools.DeclaredMethod(typeof(ProductMarketHelper), "GetAmountExportedThisWeek", new[] { typeof(string) });
 
                 mCreateDailyOrderHistory = AccessTools.DeclaredMethod(typeof(BusinessHelper), "CreateDailyOrderHistory", new[] { typeof(BuildingRegistration) });
+                mAddOrderHour = AccessTools.DeclaredMethod(typeof(BusinessHelper), "AddOrderHour");
+                mAddOrderSales = AccessTools.DeclaredMethod(typeof(BusinessHelper), "AddOrderSales");
                 mGetItemsOrderedByDemand = AccessTools.DeclaredMethod(typeof(CompetitionHelper), "GetItemsOrderedByDemand", new[] { typeof(string) });
+                mGetItemDemand = AccessTools.DeclaredMethod(typeof(CompetitionHelper), "GetItemDemand", new[] { typeof(string), typeof(ProductMarketEntry) });
                 fSortedMarketEntries = AccessTools.Field(typeof(CompetitionHelper), "SortedMarketEntries");
                 fSortedDemandedItems = AccessTools.Field(typeof(CompetitionHelper), "SortedDemandedItems");
                 mPricingRunHourly = AccessTools.DeclaredMethod(typeof(PricingManagerHelper), "RunHourly", Type.EmptyTypes);
                 mBuildLowestRivalPrices = AccessTools.DeclaredMethod(typeof(PricingManagerPlan), "BuildLowestRivalPrices", Type.EmptyTypes);
+                mGetBizData = AccessTools.DeclaredMethod(typeof(BusinessTypeHelper), "GetData", new[] { typeof(BuildingRegistration) });
+                mGetItemsForSale = AccessTools.DeclaredMethod(typeof(BuildingRegistration), "GetListOfItemsForSale", Type.EmptyTypes);
                 mFoodDeliveryRunHourly = AccessTools.DeclaredMethod(typeof(FoodDeliveryJobHelper), "RunHourly", Type.EmptyTypes);
                 mRefreshOfferPresentation = AccessTools.DeclaredMethod(typeof(FoodDeliveryJobHelper), "RefreshOfferPresentation", Type.EmptyTypes);
-                mGetCleanliness = AccessTools.DeclaredMethod(typeof(BuildingCleanliness), "GetCleanliness", Type.EmptyTypes);
-                mSimulateCleaning = AccessTools.DeclaredMethod(typeof(BuildingCleanliness), "SimulateCleaning", Type.EmptyTypes);
-                mApplyDirt = AccessTools.DeclaredMethod(typeof(BuildingCleanliness), "ApplyDirt", new[] { typeof(ItemInstance), typeof(int) });
-                mSetDirtiness = AccessTools.DeclaredMethod(typeof(BuildingCleanliness), "SetDirtiness", new[] { typeof(int), typeof(float) });
-                mSetRandomDirtiness = AccessTools.DeclaredMethod(typeof(BuildingCleanliness), "SetRandomDirtiness", new[] { typeof(int), typeof(float) });
+                mMapApplyFilters = AccessTools.DeclaredMethod(typeof(CityMapFilters), "ApplyFilters", Type.EmptyTypes);
+                mRefreshWarningIcons = AccessTools.DeclaredMethod(typeof(Player.HUD.ItemWarningIcons.ItemWarningIconManager), "RefreshCurrentBuildingWarningIcons", Type.EmptyTypes);
                 mCleanlinessRunHourly = AccessTools.DeclaredMethod(typeof(BuildingCleanlinessHelper), "RunHourly", Type.EmptyTypes);
                 mUpdateIndoorDirtiness = AccessTools.DeclaredMethod(typeof(BuildingManager), "UpdateDirtinessInCurrentBuilding", Type.EmptyTypes);
-                fCleanlinessRegistration = AccessTools.Field(typeof(BuildingCleanliness), "_registration");
 
                 var allMethods = new[] { mCreateSummary, mCreateBizStatement, mGetBizSales, mGetBizPurchases, mPayWages, mBizRunDaily,
                     mTopbarAddTx, mReduceTxQueue, mAdHasLogoKey,
@@ -198,20 +198,9 @@ namespace CityPerformance
                         prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(RefreshOfferPresentationPrefix)));
                 }
 
-                // Cleanliness cache + clean-building simulation skip + unchanged indoor visual skip
-                if (mGetCleanliness != null && mSimulateCleaning != null && mApplyDirt != null &&
-                    mSetDirtiness != null && mSetRandomDirtiness != null && mCleanlinessRunHourly != null &&
-                    mUpdateIndoorDirtiness != null && fCleanlinessRegistration != null)
+                // Per-hour scoped indoor visual dirt skip when no DirtSpot changed during RunHourly
+                if (mCleanlinessRunHourly != null && mUpdateIndoorDirtiness != null)
                 {
-                    PerformanceMod.Harmony.Patch(mGetCleanliness,
-                        prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(GetCleanlinessPrefix)));
-                    PerformanceMod.Harmony.Patch(mSimulateCleaning,
-                        prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(SimulateCleaningPrefix)),
-                        finalizer: new HarmonyMethod(typeof(MidnightOptimization), nameof(CleanlinessMutatedFinalizer)));
-                    var mutFin = new HarmonyMethod(typeof(MidnightOptimization), nameof(CleanlinessMutatedFinalizer));
-                    PerformanceMod.Harmony.Patch(mApplyDirt, finalizer: mutFin);
-                    PerformanceMod.Harmony.Patch(mSetDirtiness, finalizer: mutFin);
-                    PerformanceMod.Harmony.Patch(mSetRandomDirtiness, finalizer: mutFin);
                     PerformanceMod.Harmony.Patch(mCleanlinessRunHourly,
                         prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(CleanlinessRunHourlyPrefix)),
                         finalizer: new HarmonyMethod(typeof(MidnightOptimization), nameof(CleanlinessRunHourlyFinalizer)));
@@ -220,7 +209,7 @@ namespace CityPerformance
                 }
 
                 installed = true;
-                PerformanceMod.Log("Active: midnight & hourly tick optimizations (O(B+T) financial, batched Topbar, AdManager logo cache, indexed market demand, O(N) order history, precomputed competition sort, shared rival pricing, food-delivery skip, cleanliness cache); defaults on" +
+                PerformanceMod.Log("Active: midnight & hourly tick optimizations (O(B+T) financial, batched Topbar, AdManager logo cache, indexed market demand, O(N) order history, precomputed competition sort, cached rival candidate scan, closed-map outdoor food-delivery skip, unchanged indoor dirt refresh skip); defaults on" +
                     "; groups financial=" + financialEnabled + " moneyUi=" + moneyUiEnabled + " adLogo=" + adLogoEnabled + " market=" + marketEnabled +
                     " orderHistory=" + orderHistoryEnabled + " competition=" + competitionEnabled + " pricing=" + pricingEnabled +
                     " foodDelivery=" + foodDeliveryEnabled + " cleanliness=" + cleanlinessEnabled + ".");
@@ -242,12 +231,11 @@ namespace CityPerformance
             moneyUiEnabled = Group(ForeignPatchCatalog.MidnightMoneyUi, mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue);
             adLogoEnabled = Group(ForeignPatchCatalog.MidnightAdLogo, mAdHasLogoKey);
             marketEnabled = Group(ForeignPatchCatalog.MidnightMarket, mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
-            orderHistoryEnabled = Group(ForeignPatchCatalog.MidnightOrderHistory, mCreateDailyOrderHistory);
-            competitionEnabled = fSortedMarketEntries != null && fSortedDemandedItems != null && Group(ForeignPatchCatalog.MidnightCompetition, mGetItemsOrderedByDemand);
-            pricingEnabled = Group(ForeignPatchCatalog.HourlyPricing, mPricingRunHourly, mBuildLowestRivalPrices);
-            foodDeliveryEnabled = Group(ForeignPatchCatalog.HourlyFoodDelivery, mFoodDeliveryRunHourly, mRefreshOfferPresentation);
-            cleanlinessEnabled = fCleanlinessRegistration != null && Group(ForeignPatchCatalog.HourlyCleanliness,
-                mGetCleanliness, mSimulateCleaning, mApplyDirt, mSetDirtiness, mSetRandomDirtiness, mCleanlinessRunHourly, mUpdateIndoorDirtiness);
+            orderHistoryEnabled = Group(ForeignPatchCatalog.MidnightOrderHistory, mCreateDailyOrderHistory, mAddOrderHour, mAddOrderSales);
+            competitionEnabled = fSortedMarketEntries != null && fSortedDemandedItems != null && Group(ForeignPatchCatalog.MidnightCompetition, mGetItemsOrderedByDemand, mGetItemDemand);
+            pricingEnabled = Group(ForeignPatchCatalog.HourlyPricing, mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mGetItemsForSale);
+            foodDeliveryEnabled = Group(ForeignPatchCatalog.HourlyFoodDelivery, mFoodDeliveryRunHourly, mRefreshOfferPresentation, mMapApplyFilters, mRefreshWarningIcons);
+            cleanlinessEnabled = Group(ForeignPatchCatalog.HourlyCleanliness, mCleanlinessRunHourly, mUpdateIndoorDirtiness);
             if (requireInstalled && (!financialEnabled || !moneyUiEnabled || !adLogoEnabled || !marketEnabled ||
                 !orderHistoryEnabled || !competitionEnabled || !pricingEnabled || !foodDeliveryEnabled || !cleanlinessEnabled))
                 PerformanceMod.Log("Midnight/hourly optimization late-mod guard: financial=" + financialEnabled +
@@ -256,7 +244,7 @@ namespace CityPerformance
                     " foodDelivery=" + foodDeliveryEnabled + " cleanliness=" + cleanlinessEnabled + " (the Foreign patch lines above name the owners).");
         }
 
-        private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
+        private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready && !MidnightCleanup.MultiplayerActive;
 
         // --- 1. FinancialSummaryHelper O(B + T) ---
         private static void CreateSummaryPrefix(int dayNumber)
@@ -527,28 +515,32 @@ namespace CityPerformance
             try
             {
                 var orders = registration.unprocessedCompletedOrders;
+                // Fail-open before mutating anything if inputs would throw in vanilla.
+                if (orders == null || SaveGameManager.Current == null) return true;
                 orderHistoryAcc.Reset();
-                if (orders != null)
+                for (int i = 0; i < orders.Count; i++)
                 {
-                    for (int i = 0; i < orders.Count; i++)
+                    var order = orders[i];
+                    if (order == null) return true;
+                    if (!order.completed) continue;
+                    var entries = order.entries;
+                    if (entries == null) return true;
+                    bool anyPaid = false;
+                    for (int j = 0; j < entries.Count; j++)
                     {
-                        var order = orders[i];
-                        if (order == null || !order.completed || order.entries == null) continue;
-                        var entries = order.entries;
-                        bool anyPaid = false;
-                        for (int j = 0; j < entries.Count; j++)
-                        {
-                            if (entries[j].paid) { anyPaid = true; break; }
-                        }
-                        if (!anyPaid) continue;
-                        bool hasHour = order.timestamp != null;
-                        orderHistoryAcc.RecordCustomer(hasHour ? order.timestamp.Hour : 0, hasHour);
-                        for (int j = 0; j < entries.Count; j++)
-                        {
-                            var e = entries[j];
-                            if (e.available && e.priceAccceptable && e.paid)
-                                orderHistoryAcc.RecordSale(e.itemName, e.price, e.wholesalePrice);
-                        }
+                        var e = entries[j];
+                        if (e == null) return true;
+                        if (e.paid) { anyPaid = true; break; }
+                    }
+                    if (!anyPaid) continue;
+                    bool hasHour = order.timestamp != null;
+                    orderHistoryAcc.RecordCustomer(hasHour ? order.timestamp.Hour : 0, hasHour);
+                    for (int j = 0; j < entries.Count; j++)
+                    {
+                        var e = entries[j];
+                        if (e == null) return true;
+                        if (e.available && e.priceAccceptable && e.paid)
+                            orderHistoryAcc.RecordSale(e.itemName, e.price, e.wholesalePrice);
                     }
                 }
                 var hourList = new List<OrderHistoryEntry.HourReport>(orderHistoryAcc.Hours.Count);
@@ -615,14 +607,12 @@ namespace CityPerformance
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var entry = entries[i];
+                    if (entry == null || entry.demandValues == null) return true;
                     float demand = -1f;
                     var vals = entry.demandValues;
-                    if (vals != null)
+                    for (int j = 0; j < vals.Count; j++)
                     {
-                        for (int j = 0; j < vals.Count; j++)
-                        {
-                            if (vals[j].neighborhood == neighborhood) { demand = vals[j].demand; break; }
-                        }
+                        if (vals[j].neighborhood == neighborhood) { demand = vals[j].demand; break; }
                     }
                     demandRanker.Add(entry, demand);
                 }
@@ -647,7 +637,9 @@ namespace CityPerformance
             }
         }
 
-        // --- 7. Shared Per-Hour Rival Price Scan Across PricingManagerPlans ---
+        // --- 7. Shared Per-Hour Deterministic Rival Candidate Index Across PricingManagerPlans ---
+        // Caches only deterministic neighborhood filtering and item lists; PlayerItemPurchaser.GetShelfFillState
+        // (which may consume UnityEngine.Random.Range on shortages) and ItemHelper.GetPrice still run per plan.
         private static void PricingRunHourlyPrefix()
         {
             pricingBatchActive = false;
@@ -671,18 +663,52 @@ namespace CityPerformance
                 }
                 if (dueNeighborhoods == null || dueNeighborhoods.Count == 0) return;
 
-                rivalPricesByNeighborhood.Clear();
-                foreach (var n in dueNeighborhoods) rivalPricesByNeighborhood[n] = new Dictionary<string, float>(StringComparer.Ordinal);
+                rivalCandidatesByNeighborhood.Clear();
+                foreach (var n in dueNeighborhoods)
+                    rivalCandidatesByNeighborhood[n] = new List<(BuildingRegistration, List<string>)>(16);
 
                 for (int i = 0; i < regs.Count; i++)
                 {
                     var reg = regs[i];
-                    if (reg == null || reg.RentedByPlayer || reg.retailPrices == null) continue;
-                    if (string.IsNullOrEmpty(reg.Neighborhood) || !rivalPricesByNeighborhood.TryGetValue(reg.Neighborhood, out var dict)) continue;
+                    // Fail-open to vanilla before consuming any state if null/missing data would throw in vanilla.
+                    if (reg == null) { rivalCandidatesByNeighborhood.Clear(); return; }
+                    if (reg.RentedByPlayer || reg.retailPrices == null) continue;
+                    if (string.IsNullOrEmpty(reg.Neighborhood) || !rivalCandidatesByNeighborhood.TryGetValue(reg.Neighborhood, out var list)) continue;
                     var bizData = BusinessTypeHelper.GetData(reg);
-                    if (bizData == null || bizData.HasTag(TagRef.Businesstag.hidepriceindex)) continue;
+                    if (bizData == null) { rivalCandidatesByNeighborhood.Clear(); return; }
+                    if (bizData.HasTag(TagRef.Businesstag.hidepriceindex)) continue;
                     var items = reg.GetListOfItemsForSale();
                     if (items == null) continue;
+                    list.Add((reg, items));
+                }
+                pricingBatchActive = true;
+            }
+            catch (Exception e)
+            {
+                pricingEnabled = false;
+                pricingBatchActive = false;
+                rivalCandidatesByNeighborhood.Clear();
+                PerformanceMod.Log("PricingManager rival candidate cache disabled: " + e.Message);
+            }
+        }
+
+        private static Exception PricingRunHourlyFinalizer(Exception __exception)
+        {
+            pricingBatchActive = false;
+            rivalCandidatesByNeighborhood.Clear();
+            return __exception;
+        }
+
+        private static bool BuildLowestRivalPricesPrefix(PricingManagerPlan __instance, ref Dictionary<string, float> __result)
+        {
+            if (!pricingBatchActive || __instance == null) return true;
+            if (!string.IsNullOrEmpty(__instance.supervisedNeighborhood) &&
+                rivalCandidatesByNeighborhood.TryGetValue(__instance.supervisedNeighborhood, out var candidates))
+            {
+                var dict = new Dictionary<string, float>();
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    var (reg, items) = candidates[i];
                     for (int j = 0; j < items.Count; j++)
                     {
                         string item = items[j];
@@ -692,38 +718,14 @@ namespace CityPerformance
                             dict[item] = price;
                     }
                 }
-                pricingBatchActive = true;
-            }
-            catch (Exception e)
-            {
-                pricingEnabled = false;
-                pricingBatchActive = false;
-                rivalPricesByNeighborhood.Clear();
-                PerformanceMod.Log("PricingManager rival cache disabled: " + e.Message);
-            }
-        }
-
-        private static Exception PricingRunHourlyFinalizer(Exception __exception)
-        {
-            pricingBatchActive = false;
-            rivalPricesByNeighborhood.Clear();
-            return __exception;
-        }
-
-        private static bool BuildLowestRivalPricesPrefix(PricingManagerPlan __instance, ref Dictionary<string, float> __result)
-        {
-            if (!pricingBatchActive || __instance == null) return true;
-            if (!string.IsNullOrEmpty(__instance.supervisedNeighborhood) &&
-                rivalPricesByNeighborhood.TryGetValue(__instance.supervisedNeighborhood, out var cached))
-            {
                 pricingScansShared++;
-                __result = cached;
+                __result = dict;
                 return false;
             }
             return true;
         }
 
-        // --- 8. Skip No-Op Hourly FoodDeliveryJobHelper Presentation Refresh ---
+        // --- 8. Skip No-Op Hourly FoodDeliveryJobHelper Presentation Refresh (Closed Map + Outdoors Only) ---
         private static void FoodDeliveryRunHourlyPrefix()
         {
             inFoodDeliveryHourly = false;
@@ -754,6 +756,9 @@ namespace CityPerformance
         private static bool RefreshOfferPresentationPrefix()
         {
             if (!inFoodDeliveryHourly) return true;
+            // RefreshOfferPresentation also invokes CityMapFilters.ApplyFilters and ItemWarningIconManager.RefreshCurrentBuildingWarningIcons;
+            // only skip when the map is closed (opening the map reloads/applies filters) and the player is outdoors.
+            if (CityMap.IsOpen || BuildingManager.IsInsideBuilding) return true;
             var offers = SaveGameManager.Current?.foodDeliveryOffers;
             int count = offers?.Count ?? 0;
             if (count != foodOfferSnapshot.Count) return true;
@@ -765,109 +770,59 @@ namespace CityPerformance
             return false;
         }
 
-        // --- 9. BuildingCleanliness Cache + Clean-Building Skip + Indoor Unchanged Visual Skip ---
-        private static CleanlinessCacheEntry GetCleanlinessEntry(BuildingRegistration reg) =>
-            cleanlinessCache.GetOrCreateValue(reg);
-
-        private static bool GetCleanlinessPrefix(BuildingCleanliness __instance, ref float __result)
-        {
-            if (!Active || !cleanlinessEnabled || __instance == null) return true;
-            try
-            {
-                var reg = fCleanlinessRegistration.GetValue(__instance) as BuildingRegistration;
-                if (reg == null) return true;
-                var dirtSpots = reg.dirtSpots;
-                if (dirtSpots == null || dirtSpots.Count == 0) { __result = 100f; return false; }
-                var entry = GetCleanlinessEntry(reg);
-                if (entry.Matches(dirtSpots, dirtSpots.Count))
-                {
-                    cleanlinessCacheHits++;
-                    __result = entry.Cleanliness;
-                    return false;
-                }
-                float total = 0f, visible = 0f, maxDirt = 0f;
-                int count = dirtSpots.Count;
-                for (int i = 0; i < count; i++)
-                {
-                    float d = dirtSpots[i].dirtiness;
-                    total += d;
-                    if (d >= 5f) visible += d;
-                    if (d > maxDirt) maxDirt = d;
-                }
-                float cleanliness = Mathf.Approximately(visible, 0f)
-                    ? 100f
-                    : Mathf.Max(0, (int)(100f - total / count - visible / count));
-                entry.Store(dirtSpots, count, cleanliness, maxDirt);
-                __result = cleanliness;
-                return false;
-            }
-            catch (Exception e)
-            {
-                cleanlinessEnabled = false;
-                PerformanceMod.Log("Cleanliness cache disabled: " + e.Message);
-                return true;
-            }
-        }
-
-        private static bool SimulateCleaningPrefix(BuildingCleanliness __instance)
-        {
-            if (!Active || !cleanlinessEnabled || __instance == null) return true;
-            try
-            {
-                var reg = fCleanlinessRegistration.GetValue(__instance) as BuildingRegistration;
-                if (reg == null) return true;
-                var dirtSpots = reg.dirtSpots;
-                if (dirtSpots == null || dirtSpots.Count == 0) return false;
-                var entry = GetCleanlinessEntry(reg);
-                if (entry.Matches(dirtSpots, dirtSpots.Count) && entry.MaxDirtiness <= 0f)
-                {
-                    cleanlinessCacheHits++;
-                    return false;
-                }
-                return true;
-            }
-            catch (Exception e)
-            {
-                cleanlinessEnabled = false;
-                PerformanceMod.Log("Cleanliness simulation skip disabled: " + e.Message);
-                return true;
-            }
-        }
-
-        private static Exception CleanlinessMutatedFinalizer(BuildingCleanliness __instance, Exception __exception)
-        {
-            if (cleanlinessEnabled && __instance != null && fCleanlinessRegistration != null)
-            {
-                var reg = fCleanlinessRegistration.GetValue(__instance) as BuildingRegistration;
-                if (reg != null && cleanlinessCache.TryGetValue(reg, out var entry))
-                    entry.Invalidate();
-            }
-            return __exception;
-        }
-
+        // --- 9. Scoped Per-Hour Unchanged Indoor Dirtiness Refresh Skip ---
+        // Snapshots live DirtSpot floats strictly across BuildingCleanlinessHelper.RunHourly so external mods
+        // (such as RLO HomeTidy / DeepClean / JobDirt) never see stale cleanliness values.
         private static void CleanlinessRunHourlyPrefix()
         {
-            inCleanlinessHourly = Active && cleanlinessEnabled;
+            inCleanlinessHourly = false;
+            indoorDirtSnapshot.Clear();
+            if (!Active || !cleanlinessEnabled) return;
+            try
+            {
+                if (BuildingManager.IsInsideBuilding)
+                {
+                    var reg = InstanceBehavior<BuildingManager>.Instance?.buildingRegistration;
+                    var spots = reg?.dirtSpots;
+                    if (reg != null && spots != null)
+                        indoorDirtSnapshot.Capture(reg, spots, spots.Count, i => spots[i].dirtiness);
+                }
+                inCleanlinessHourly = true;
+            }
+            catch (Exception e)
+            {
+                cleanlinessEnabled = false;
+                indoorDirtSnapshot.Clear();
+                PerformanceMod.Log("Indoor dirt refresh skip disabled: " + e.Message);
+            }
         }
 
         private static Exception CleanlinessRunHourlyFinalizer(Exception __exception)
         {
             inCleanlinessHourly = false;
+            indoorDirtSnapshot.Clear();
             return __exception;
         }
 
         private static bool UpdateIndoorDirtinessPrefix(BuildingManager __instance)
         {
-            if (!Active || !cleanlinessEnabled || __instance == null) return true;
-            var reg = __instance.buildingRegistration;
-            if (reg == null) return true;
-            var entry = GetCleanlinessEntry(reg);
-            if (inCleanlinessHourly && !entry.VisualDirty)
+            if (!inCleanlinessHourly || !Active || !cleanlinessEnabled || __instance == null) return true;
+            try
             {
-                indoorDirtSkips++;
-                return false;
+                var reg = __instance.buildingRegistration;
+                var spots = reg?.dirtSpots;
+                if (reg != null && spots != null && indoorDirtSnapshot.MatchesUnchanged(reg, spots, spots.Count, i => spots[i].dirtiness))
+                {
+                    indoorDirtSkips++;
+                    return false;
+                }
             }
-            entry.VisualDirty = false;
+            catch (Exception e)
+            {
+                cleanlinessEnabled = false;
+                indoorDirtSnapshot.Clear();
+                PerformanceMod.Log("Indoor dirt refresh skip disabled: " + e.Message);
+            }
             return true;
         }
 
@@ -884,13 +839,14 @@ namespace CityPerformance
             adLogoCache.Clear();
             orderHistoryAcc.Reset();
             demandRanker.Clear();
-            rivalPricesByNeighborhood.Clear();
+            rivalCandidatesByNeighborhood.Clear();
             pricingBatchActive = false;
             inFoodDeliveryHourly = false;
             foodOfferSnapshot.Clear();
             inCleanlinessHourly = false;
+            indoorDirtSnapshot.Clear();
             adCacheHits = financialIndexed = marketBatches = topbarBatchesCoalesced = 0;
-            orderHistoriesFast = competitionSortsFast = pricingScansShared = foodRefreshesSkipped = cleanlinessCacheHits = indoorDirtSkips = 0;
+            orderHistoriesFast = competitionSortsFast = pricingScansShared = foodRefreshesSkipped = indoorDirtSkips = 0;
         }
 
         internal static void EndCity()
@@ -905,11 +861,12 @@ namespace CityPerformance
             adLogoCache.Clear();
             orderHistoryAcc.Reset();
             demandRanker.Clear();
-            rivalPricesByNeighborhood.Clear();
+            rivalCandidatesByNeighborhood.Clear();
             pricingBatchActive = false;
             inFoodDeliveryHourly = false;
             foodOfferSnapshot.Clear();
             inCleanlinessHourly = false;
+            indoorDirtSnapshot.Clear();
         }
 
         internal static void SetEnabled(bool value)
@@ -925,7 +882,7 @@ namespace CityPerformance
                 "; ad_logo_hits=" + adCacheHits + "; market_batches=" + marketBatches +
                 "; order_histories_fast=" + orderHistoriesFast + "; competition_sorts_fast=" + competitionSortsFast +
                 "; pricing_scans_shared=" + pricingScansShared + "; food_refreshes_skipped=" + foodRefreshesSkipped +
-                "; cleanliness_cache_hits=" + cleanlinessCacheHits + "; indoor_dirt_skips=" + indoorDirtSkips);
+                "; indoor_dirt_skips=" + indoorDirtSkips);
         }
     }
 }

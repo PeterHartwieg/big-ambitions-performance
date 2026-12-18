@@ -139,70 +139,121 @@ internal static class SaveChecks
         finally { Directory.Delete(dir, true); }
     }
 
-    private class ImmItem { public string Name; public bool Ready; }
-    private sealed class ImmSubItem : ImmItem { public int Extra; }
     private sealed class FastLeaf { public int X; public float Dirt; }
     private sealed class NonTrivialCtorRecord
     {
         public static int CtorCalls;
         public string Id;
         public List<int> Values;
+        public Dictionary<string, string> Data;
         public NonTrivialCtorRecord() { CtorCalls++; Id = "generated"; }
+    }
+    private sealed class RecursiveListNode
+    {
+        public int Id;
+        public List<RecursiveListNode> Children;
     }
     private sealed class FastRoot
     {
-        public ImmItem SharedAddrA;
-        public ImmItem SharedAddrB;
-        public ImmItem SubAddr;
-        public List<ImmItem> GuardedItems;
+        public FastLeaf SharedLeafA;
+        public FastLeaf SharedLeafB;
         public List<FastLeaf> Leaves;
+        public List<int> SharedIntsA;
+        public List<int> SharedIntsB;
+        public int[] EmptyInlineA;
+        public int[] EmptyInlineB;
+        public int[] EmptyInlineAlias;
+        public FastLeaf[] EmptyRefA;
+        public FastLeaf[] EmptyRefB;
+        public FastLeaf[] EmptyRefAlias;
         public Dictionary<string, NonTrivialCtorRecord> Records;
+        public RecursiveListNode Tree;
     }
     static void CheckFastSnapshotPaths(Action<bool, string> check)
     {
         var fastSchema = new SaveSnapshotSchema(
             t => t.Assembly == typeof(SaveChecks).Assembly ? t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null,
-            typeof(FastRoot),
-            immutableTypes: new[] { typeof(ImmItem) },
-            immutableListField: f => f.DeclaringType == typeof(FastRoot) && f.Name == nameof(FastRoot.GuardedItems),
-            immutableElementGuard: x => !(x is ImmItem ii) || ii.Ready,
-            noAliasTypes: new[] { typeof(FastLeaf), typeof(List<FastLeaf>), typeof(NonTrivialCtorRecord), typeof(List<int>) });
+            typeof(FastRoot));
         fastSchema.Prepare(typeof(FastRoot));
 
-        var sharedAddr = new ImmItem { Name = "Main St", Ready = true };
-        var subAddr = new ImmSubItem { Name = "Sub", Ready = true, Extra = 7 };
-        var unready = new ImmItem { Name = "Pending", Ready = false };
-        var leaf = new FastLeaf { X = 3, Dirt = 12.5f };
+        var sharedLeaf = new FastLeaf { X = 3, Dirt = 12.5f };
+        var sharedInts = new List<int> { 4, 5 };
+        var emptyInlineA = new int[0];
+        var emptyInlineB = new int[0];
+        var emptyRefA = new FastLeaf[0];
+        var emptyRefB = new FastLeaf[0];
         NonTrivialCtorRecord.CtorCalls = 0;
-        var rec = new NonTrivialCtorRecord { Id = "keep-me", Values = new List<int> { 4, 5 } };
+        var liveDict = new Dictionary<string, string>(StringComparer.Ordinal) { ["element"] = "ticket-1" };
+        var rec = new NonTrivialCtorRecord { Id = "keep-me", Values = sharedInts, Data = liveDict };
         int ctorsBefore = NonTrivialCtorRecord.CtorCalls;
+        var treeRoot = new RecursiveListNode { Id = 1 };
+        treeRoot.Children = new List<RecursiveListNode> { new RecursiveListNode { Id = 2, Children = new List<RecursiveListNode> { treeRoot } } };
 
         var root = new FastRoot
         {
-            SharedAddrA = sharedAddr,
-            SharedAddrB = sharedAddr,
-            SubAddr = subAddr,
-            GuardedItems = new List<ImmItem> { sharedAddr, unready, subAddr },
-            Leaves = new List<FastLeaf> { leaf },
-            Records = new Dictionary<string, NonTrivialCtorRecord> { ["k1"] = rec }
+            SharedLeafA = sharedLeaf,
+            SharedLeafB = sharedLeaf,
+            Leaves = new List<FastLeaf> { sharedLeaf, new FastLeaf { X = 9, Dirt = 1f } },
+            SharedIntsA = sharedInts,
+            SharedIntsB = sharedInts,
+            EmptyInlineA = emptyInlineA,
+            EmptyInlineB = emptyInlineB,
+            EmptyInlineAlias = emptyInlineA,
+            EmptyRefA = emptyRefA,
+            EmptyRefB = emptyRefB,
+            EmptyRefAlias = emptyRefA,
+            Records = new Dictionary<string, NonTrivialCtorRecord> { ["k1"] = rec },
+            Tree = treeRoot
         };
-        var copier = new SaveSnapshotCopy(fastSchema, 5000);
+        var copier = new SaveSnapshotCopy(fastSchema, 5000, null, 32);
         var snap = (FastRoot)copier.Copy(root);
 
-        check(ReferenceEquals(snap.SharedAddrA, sharedAddr) && ReferenceEquals(snap.SharedAddrB, sharedAddr),
-            "immutable exact-type records share reference and preserve aliases");
-        check(!ReferenceEquals(snap.SubAddr, subAddr) && ((ImmSubItem)snap.SubAddr).Extra == 7,
-            "subclass of immutable type falls back to deep clone");
-        check(!ReferenceEquals(snap.GuardedItems, root.GuardedItems) &&
-            ReferenceEquals(snap.GuardedItems[0], sharedAddr) &&
-            !ReferenceEquals(snap.GuardedItems[1], unready) &&
-            !ReferenceEquals(snap.GuardedItems[2], subAddr),
-            "immutable list clones container, shares guarded ready exact elements, and deep-clones unready/subclasses");
-        leaf.Dirt = 99f;
-        check(!ReferenceEquals(snap.Leaves, root.Leaves) && !ReferenceEquals(snap.Leaves[0], leaf) && snap.Leaves[0].Dirt == 12.5f,
-            "no-alias trivial-ctor pure leaf list deep-clones and stays isolated from live mutation");
-        rec.Id = "mutated"; rec.Values.Add(99);
-        check(NonTrivialCtorRecord.CtorCalls == ctorsBefore && snap.Records["k1"].Id == "keep-me" && snap.Records["k1"].Values.Count == 2,
-            "non-trivial ctor record uses MemberwiseClone without invoking side-effectful ctor and isolates live mutation");
+        check(!ReferenceEquals(snap.SharedLeafA, sharedLeaf) &&
+            ReferenceEquals(snap.SharedLeafA, snap.SharedLeafB) &&
+            ReferenceEquals(snap.SharedLeafA, snap.Leaves[0]),
+            "pure leaf records deep-clone while preserving exact reference identity across fields and lists");
+        sharedLeaf.Dirt = 99f;
+        check(snap.SharedLeafA.Dirt == 12.5f && snap.Leaves[1].X == 9,
+            "pure leaf clones stay isolated from post-capture mutation");
+
+        check(!ReferenceEquals(snap.SharedIntsA, sharedInts) &&
+            ReferenceEquals(snap.SharedIntsA, snap.SharedIntsB) &&
+            ReferenceEquals(snap.SharedIntsA, snap.Records["k1"].Values),
+            "aliased inline lists preserve exact reference identity");
+
+        check(!ReferenceEquals(snap.EmptyInlineA, snap.EmptyInlineB) &&
+            ReferenceEquals(snap.EmptyInlineA, snap.EmptyInlineAlias) &&
+            !ReferenceEquals(snap.EmptyInlineA, emptyInlineA),
+            "distinct empty inline arrays keep distinct identities while aliases stay aliased");
+        check(!ReferenceEquals(snap.EmptyRefA, snap.EmptyRefB) &&
+            ReferenceEquals(snap.EmptyRefA, snap.EmptyRefAlias) &&
+            !ReferenceEquals(snap.EmptyRefA, emptyRefA),
+            "distinct empty reference arrays keep distinct identities while aliases stay aliased");
+
+        rec.Id = "mutated";
+        sharedInts.Add(99);
+        liveDict["element"] = "ticket-2";
+        liveDict["extra"] = "race";
+        check(NonTrivialCtorRecord.CtorCalls == ctorsBefore &&
+            snap.Records["k1"].Id == "keep-me" &&
+            snap.Records["k1"].Values.Count == 2 &&
+            snap.Records["k1"].Data.Count == 1 &&
+            snap.Records["k1"].Data["element"] == "ticket-1",
+            "records clone via MemberwiseClone without invoking ctors and isolate nested dictionaries");
+
+        check(!ReferenceEquals(snap.Tree, treeRoot) &&
+            ReferenceEquals(snap.Tree.Children[0].Children[0], snap.Tree),
+            "self-referential list type plans without stack overflow and preserves cycle identity");
+
+        // Freshly allocated non-singleton stateful comparer sharing StringComparer.Ordinal's runtime type must be refused.
+        var ordinalType = StringComparer.Ordinal.GetType();
+        if (ordinalType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length > 0)
+        {
+            var freshOrdinal = (IEqualityComparer<string>)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(ordinalType);
+            bool refusedFresh = false;
+            try { new SaveSnapshotCopy(fastSchema).Copy(new Dictionary<string, int>(freshOrdinal)); }
+            catch (NotSupportedException) { refusedFresh = true; }
+            check(refusedFresh, "stateful StringComparer type is not cached by Type across non-singleton instances");
+        }
     }
 }

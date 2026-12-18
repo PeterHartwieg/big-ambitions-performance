@@ -143,8 +143,11 @@ static class OptimizationChecks
         acc.Reset();
         acc.RecordCustomer(8, true);
         acc.RecordSale("coffee", 4f, 1f);
-        check(acc.TotalCustomers == 1 && acc.Hours.Count == 1 && acc.Hours[0].Hour == 8 && acc.Items.Count == 1 && acc.Items[0].ItemName == "coffee",
-            "order history accumulator resets and reuses buckets cleanly");
+        acc.RecordSale(null, 2f, 0.5f);
+        acc.RecordSale("", 3f, 0.5f);
+        check(acc.TotalCustomers == 1 && acc.Hours.Count == 1 && acc.Hours[0].Hour == 8 &&
+            acc.Items.Count == 3 && acc.Items[0].ItemName == "coffee" && acc.Items[1].ItemName == null && acc.Items[2].ItemName == "",
+            "order history accumulator resets cleanly and keeps null and empty item names distinct");
 
         // DemandRanker precomputed descending sort
         var ranker = new DemandRanker<string>();
@@ -155,16 +158,24 @@ static class OptimizationChecks
         check(ranker.Count == 3 && ranker.EntryAt(0) == "high" && ranker.EntryAt(1) == "mid" && ranker.EntryAt(2) == "low",
             "demand ranker sorts entries descending by precomputed demand");
 
-        // CleanlinessCacheEntry lifecycle
-        var dirtList = new List<int> { 1, 2, 3 };
-        var clean = new CleanlinessCacheEntry();
-        check(!clean.Matches(dirtList, 3) && clean.VisualDirty, "new cleanliness cache entry starts invalid and visual-dirty");
-        clean.Store(dirtList, 3, 100f, 0f);
-        clean.VisualDirty = false;
-        check(clean.Matches(dirtList, 3) && !clean.Matches(dirtList, 4) && !clean.Matches(new List<int> { 1, 2, 3 }, 3),
-            "cleanliness cache validates both list identity and element count");
-        clean.Invalidate();
-        check(!clean.Matches(dirtList, 3) && clean.VisualDirty, "cleanliness invalidation marks both cache and visuals dirty");
+        // IndoorDirtSnapshot exact per-spot change detection
+        var bldg = new object();
+        var dirtValues = new List<float> { 0f, 12.5f, 3.0f };
+        var snap = new IndoorDirtSnapshot();
+        check(!snap.Active && !snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
+            "inactive indoor dirt snapshot never skips refresh");
+        snap.Capture(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]);
+        check(snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
+            "unchanged indoor dirt list matches snapshot");
+        dirtValues[1] = 12.4f;
+        check(!snap.MatchesUnchanged(bldg, dirtValues, dirtValues.Count, i => dirtValues[i]),
+            "in-place dirtiness change breaks snapshot match immediately");
+        dirtValues[1] = 12.5f;
+        check(!snap.MatchesUnchanged(new object(), dirtValues, dirtValues.Count, i => dirtValues[i]) &&
+            !snap.MatchesUnchanged(bldg, new List<float> { 0f, 12.5f, 3.0f }, 3, i => dirtValues[i]),
+            "building or list reference swap breaks snapshot match");
+        snap.Clear();
+        check(!snap.Active, "indoor dirt snapshot clears cleanly");
     }
 
     private static void CheckStaffingCore(Action<bool, string> check)

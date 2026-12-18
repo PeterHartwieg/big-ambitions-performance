@@ -13,10 +13,10 @@ static class CleanupChecks
         check(p.Request(10,baseMem),"first midnight queues cleanup");
         check(!p.Request(69,baseMem+1024) && p.RequestedAt==10 && p.MemoryAtRequest==baseMem,"later midnight coalesces without postponing deadline or memory baseline");
         check(p.Due(69.999,effectiveMem,false,false,false)==CleanupReason.None,"visible play waits below the bound even with growth");
-        check(p.Due(70,baseMem+1024,false,false,false)==CleanupReason.None && p.SkippedFlatHeap==1 && p.DeadlineAt==130,"flat heap defers deadline instead of stalling for kilobytes");
-        check(p.Due(130,effectiveMem,false,false,false)==CleanupReason.Deadline,"real memory growth (>=64 MiB) runs cleanup at deadline");
-        check(p.Due(20,baseMem+1024,true,false,false)==CleanupReason.None,"flat heap skips hidden opportunity too");
-        check(p.Due(20,effectiveMem,true,false,false)==CleanupReason.Hidden,"opaque screen with >=64 MiB growth is an early opportunity");
+        check(p.Due(70,baseMem+1024,false,false,false)==CleanupReason.Deadline,"hard ceiling fires at deadline even on a flat heap");
+        check(p.Due(20,baseMem+1024,true,false,false)==CleanupReason.None && p.SkippedFlatHidden==1,"flat heap skips hidden opportunity in the first half of the window");
+        check(p.Due(20,effectiveMem,true,false,false)==CleanupReason.Hidden,"opaque screen with >=64 MiB growth runs immediately in the first half");
+        check(p.Due(40,baseMem+1024,true,false,false)==CleanupReason.Hidden,"second half of window drains flat heap on hidden screen before active-play ceiling");
         check(p.Due(20,baseMem,false,true,false)==CleanupReason.MemoryPressure,"low-memory signal ends deferral regardless of heap delta");
         check(p.Due(20,baseMem+CleanupPlan.GrowthLimitBytes,false,false,false)==CleanupReason.MemoryPressure,"256 MiB growth immediately triggers MemoryPressure");
         check(p.Due(20,baseMem-1,false,false,false)==CleanupReason.None,"falling memory does not wrap into pressure");
@@ -36,8 +36,10 @@ static class CleanupChecks
         check(batch.RequestsInBatch==2 && batch.RequestedAt==10 && batch.MemoryAtRequest==baseMem+1024 && batch.DeadlineAt==1810,
             "two midnights share the oldest request, deadline and memory baseline");
         check(batch.Due(70,effectiveMem,false,false,false)==CleanupReason.None,"old one-minute deadline no longer forces a sweep");
-        check(batch.Due(1809.999,effectiveMem,false,false,false)==CleanupReason.None &&
-            batch.Due(1810,effectiveMem,false,false,false)==CleanupReason.Deadline,"thirty-minute batch still fires at deadline when heap grew >=64 MiB");
+        check(batch.Due(909.999,baseMem+1024,true,false,false)==CleanupReason.None,"flat heap still skips hidden before half-window (15 min)");
+        check(batch.Due(910,baseMem+1024,true,false,false)==CleanupReason.Hidden,"flat heap drains silently on hidden screen once half-window (15 min) is reached");
+        check(batch.Due(1809.999,baseMem+1024,false,false,false)==CleanupReason.None &&
+            batch.Due(1810,baseMem+1024,false,false,false)==CleanupReason.Deadline,"thirty-minute hard ceiling fires on flat heap if no hidden screen occurred");
         batch.SetDelaySeconds(3600);
         check(batch.DeadlineAt==1810,"increasing the slider cannot extend pending work");
         batch.SetDelaySeconds(60);
@@ -57,43 +59,28 @@ static class CleanupChecks
         check(batch.Due(1001,baseMem+CleanupPlan.GrowthLimitBytes-1,false,false,false)==CleanupReason.None &&
             batch.Due(1001,baseMem+CleanupPlan.GrowthLimitBytes,false,false,false)==CleanupReason.MemoryPressure,
             "larger batching window retains the 256 MiB growth guard");
-        check(batch.Due(1001,effectiveMem,true,false,false)==CleanupReason.Hidden,"hidden opportunity with real growth runs before deadline");
+        check(batch.Due(1001,effectiveMem,true,false,false)==CleanupReason.Hidden,"hidden opportunity with real growth runs before half-window");
         batch.ResetSession();
         foreach(long memory in new long[]{0,-1})
         {
             try{batch.Request(1000,memory);check(false,"missing memory baseline rejected");}
             catch(ArgumentOutOfRangeException){check(!batch.Pending,"failed telemetry cannot create an unbounded request");}
         }
-        // Flat-heap 4-day soak (simulating run2-on's +120 MB / +33 KB..6.5 MB/day profile): 0 mid-play sweeps!
-        batch.SetDelaySeconds(300);
-        batch.ObserveBaseline(3800L * 1024 * 1024);
-        int flatSweeps = 0;
-        for (int t = 0; t <= 3600; t += 10)
-        {
-            if (t % 900 == 0) batch.Request(t, 3800L * 1024 * 1024 + t * 4096L); // +14 MiB total over 1h
-            if (batch.Due(t, 3800L * 1024 * 1024 + t * 4096L, t % 1800 == 0, false, false) != CleanupReason.None)
-            { flatSweeps++; batch.Clear(); }
-        }
-        check(flatSweeps == 0 && batch.Pending && batch.RequestsInBatch == 5 && batch.SkippedFlatHeap > 0,
-            "flat-heap 4-day session coalesces all midnights with zero mid-play sweeps");
-        // Growing-heap scenario (+70 MiB per day): sweeps fire at deadline as expected!
+        // Low-water mark check: a high StartCity reading followed by a GC dip must lower BaselineMemory so real growth is not masked.
         batch.ResetSession();
-        batch.SetDelaySeconds(300);
-        batch.ObserveBaseline(baseMem);
-        int growthSweeps = 0;
-        for (int day = 0; day < 4; day++)
-        {
-            double tReq = day * 900;
-            long mem = baseMem + (day + 1) * (70L * 1024 * 1024);
-            batch.Request(tReq, mem);
-            if (batch.Due(tReq + 300, mem, false, false, false) == CleanupReason.Deadline)
-            {
-                growthSweeps++;
-                batch.Clear();
-                batch.ObserveBaseline(mem);
-            }
-        }
-        check(growthSweeps == 4 && !batch.Pending, "growing heap (+70 MiB/day) sweeps on every deadline");
+        batch.SetDelaySeconds(1800);
+        long highLoadMem = 4000L * 1024 * 1024;
+        long dippedMem = 3700L * 1024 * 1024;
+        batch.ObserveBaseline(highLoadMem);
+        batch.Request(100, highLoadMem);
+        check(batch.Due(120, dippedMem, false, false, false) == CleanupReason.None && batch.BaselineMemory == dippedMem,
+            "post-load memory drop lowers the low-water baseline");
+        check(batch.Due(130, dippedMem + CleanupPlan.MinimumEffectiveGrowthBytes, true, false, false) == CleanupReason.Hidden,
+            "64 MiB growth above the post-dip low-water mark triggers early hidden sweep despite staying below initial load peak");
+        check(batch.Due(140, dippedMem + CleanupPlan.GrowthLimitBytes, false, false, false) == CleanupReason.MemoryPressure,
+            "256 MiB growth above the post-dip low-water mark triggers immediate pressure despite staying below initial load peak");
+        batch.Request(2200,baseMem);
+        batch.Clear();
         batch.Request(2200,baseMem);
         check(batch.Due(2199,baseMem,false,false,false)==CleanupReason.Deadline,"clock rollback still cannot strand a batched request");
 

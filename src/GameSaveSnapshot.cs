@@ -26,67 +26,19 @@ namespace CityPerformance
         };
         internal static SaveSnapshotSchema Schema;
         private static readonly HashSet<Type> warmed = new HashSet<Type>();
-        // Formally audited (IL stfld scan across all 7 game assemblies): these exact record types are
-        // strictly write-once at construction/midnight and never mutated in place afterward.
-        // Sharing exact-type instances avoids cloning ~480K–550K objects while keeping 100% Odin
-        // ReferenceNode identity parity (including Address aliases across buildings/transactions/summaries).
-        private static readonly Type[] immutableSnapshotTypes = {
-            typeof(Address),
-            typeof(SerializedInteriorDesign),
-            typeof(Entities.OrderHistoryEntry),
-            typeof(Entities.FinancialSummary),
-            typeof(Transaction),
-        };
-        // Strictly parent-owned record/list types (verified 0 cross-references in SaveProbe + guarded by runtime
-        // byte-match validation). Skipping global ReferenceEquals dictionary tracking for these types shrinks the
-        // tracking dictionary ~20x (L2-cache resident) and eliminates ~340K hash lookups/inserts per autosave.
-        private static readonly Type[] noAliasSnapshotTypes = {
-            typeof(Entities.DirtSpot),
-            typeof(BigAmbitions.Items.ItemInstance),
-            typeof(BigAmbitions.Items.CustomColor),
-            typeof(BigAmbitions.Items.CargoInstance),
-            typeof(AttachableChild),
-            typeof(BigAmbitions.Items.NestedCargoInstance),
-            typeof(WorkShift),
-            typeof(OpeningHourSlot),
-            typeof(BigAmbitions.Characters.Skills.Skill),
-            typeof(CharacterData),
-            typeof(Entities.EmployeeComplaintData),
-            typeof(Entities.CandidateInfo),
-            typeof(BigAmbitions.Characters.Appearance.AppearanceElementData),
-            typeof(BigAmbitions.Characters.FacialBlendshape),
-            typeof(List<Entities.DirtSpot>),
-            typeof(List<BigAmbitions.Items.CargoInstance>),
-            typeof(List<AttachableChild>),
-            typeof(List<int>),
-            typeof(List<SerializableVector3>),
-            typeof(List<BigAmbitions.Items.NestedCargoInstance>),
-            typeof(List<BigAmbitions.Characters.Appearance.AppearanceElementData>),
-            typeof(List<BigAmbitions.Characters.FacialBlendshape>),
-            typeof(List<BigAmbitions.Characters.Skills.Skill>),
-            typeof(List<BigAmbitions.DayNightCycle.DayOfWeekOrdered>),
-            typeof(List<WorkShift>),
-            typeof(List<OpeningHourSlot>),
-        };
-        private static bool IsImmutableListField(FieldInfo field) =>
-            field != null && field.DeclaringType == typeof(BuildingRegistration) && field.Name == "unprocessedCompletedOrders";
-        private static bool AllowImmutableElement(object elem)
-        {
-            if (elem is Order order) return order.completed;
-            if (elem is Transaction tx && tx.transactionData != null)
-            {
-                Schema?.CheckComparer(tx.transactionData.Comparer);
-            }
-            return true;
-        }
         internal static void Initialize()
         {
             if (!PerformanceMod.Verified) throw new NotSupportedException("Game version gate is off");
             string shape = CheckShape();
             if (shape != null) throw new NotSupportedException("Unexpected save shape: " + shape);
-            Schema = new SaveSnapshotSchema(Fields, typeof(GameInstance), immutableSnapshotTypes, IsImmutableListField, AllowImmutableElement, noAliasSnapshotTypes);
+            Schema = new SaveSnapshotSchema(Fields, typeof(GameInstance), IsUnpatchedConstructor);
             warmed.Clear();
             Schema.Prepare(typeof(GameInstance));
+        }
+        private static bool IsUnpatchedConstructor(ConstructorInfo ctor)
+        {
+            var info = Harmony.GetPatchInfo(ctor);
+            return info == null || (info.Prefixes.Count == 0 && info.Postfixes.Count == 0 && info.Transpilers.Count == 0 && info.Finalizers.Count == 0);
         }
         // The members the snapshot and its worker rely on beyond compile-time bindings. Before the game version gate
         // these were held fixed by assembly digests; now they are checked by shape, and any surprise refuses.

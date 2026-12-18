@@ -61,9 +61,9 @@ Food Trucks: postfix `FoodTrucks.StreetFoodBooks.DaySummary`. It adds the day's 
 
 Food Trucks: prefixes `FoodTrucks.Patches.CloseCrewDay` (calls `HireCrew.BeforePayroll`) and `FoodTrucks.Patches.SettleSalesTakings` (calls `CartSelling.SettleClosingDay`). Both are void with no arguments, so they run whatever order CP's prefix takes. They pay through `GameManager.ChangeMoneySafe`. CP only coalesces Topbar money animations during these calls; the money change itself, its events and sounds are untouched. Food Trucks' "already credited" check reads `Transactions.Last()`, which CP's front dequeue does not touch. **Accept.**
 
-### Midnight adLogo and market
+### Midnight adLogo, market, orderHistory, competition, and hourly pricing, foodDelivery, cleanliness
 
-No foreign owner found on `AdManager.HasLogoKey` or `ProductMarketHelper.UpdateMarketDemands`. No entries; any foreign patch refuses that group.
+No foreign owner found on `AdManager.HasLogoKey`, `ProductMarketHelper.UpdateMarketDemands`, `BusinessHelper.CreateDailyOrderHistory`/`AddOrderHour`/`AddOrderSales`, `CompetitionHelper.GetItemsOrderedByDemand`/`GetItemDemand`, `PricingManagerHelper.RunHourly`/`PricingManagerPlan.BuildLowestRivalPrices`/`BusinessTypeHelper.GetData`/`BuildingRegistration.GetListOfItemsForSale`, `FoodDeliveryJobHelper.RunHourly`/`RefreshOfferPresentation`/`CityMapFilters.ApplyFilters`/`ItemWarningIconManager.RefreshCurrentBuildingWarningIcons`, or `BuildingCleanlinessHelper.RunHourly`/`BuildingManager.UpdateDirtinessInCurrentBuilding`. No entries; any foreign patch refuses that group.
 
 ### Alerts (`TasksUI.SortTodoTasks`, `UpdateTask`, `LateUpdate`, `CheckForCompletedTodoTasks`, HR plan lookup)
 

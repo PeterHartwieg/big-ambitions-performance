@@ -233,6 +233,7 @@ namespace CityPerformance
         private readonly int[] hourSlot = new int[24];
         private readonly List<(int Hour, int Customers)> hours = new List<(int, int)>(24);
         private readonly Dictionary<string, ItemBucket> byItem = new Dictionary<string, ItemBucket>(StringComparer.Ordinal);
+        private ItemBucket nullItemBucket;
         private readonly List<ItemBucket> itemOrder = new List<ItemBucket>(32);
         private readonly List<ItemBucket> pool = new List<ItemBucket>(64);
         private int poolUsed;
@@ -254,6 +255,7 @@ namespace CityPerformance
             }
             hours.Clear();
             byItem.Clear();
+            nullItemBucket = null;
             itemOrder.Clear();
             poolUsed = 0;
             TotalCustomers = 0;
@@ -289,16 +291,32 @@ namespace CityPerformance
 
         public void RecordSale(string itemName, float price, float wholesalePrice)
         {
-            string key = itemName ?? "";
-            if (!byItem.TryGetValue(key, out var bucket))
+            ItemBucket bucket;
+            if (itemName == null)
             {
-                if (poolUsed < pool.Count) bucket = pool[poolUsed++];
-                else { bucket = new ItemBucket(); pool.Add(bucket); poolUsed++; }
-                bucket.Reset(itemName);
-                byItem.Add(key, bucket);
+                if (nullItemBucket == null)
+                {
+                    nullItemBucket = AcquireBucket(null);
+                    itemOrder.Add(nullItemBucket);
+                }
+                bucket = nullItemBucket;
+            }
+            else if (!byItem.TryGetValue(itemName, out bucket))
+            {
+                bucket = AcquireBucket(itemName);
+                byItem.Add(itemName, bucket);
                 itemOrder.Add(bucket);
             }
             bucket.Add(price, wholesalePrice);
+        }
+
+        private ItemBucket AcquireBucket(string itemName)
+        {
+            ItemBucket bucket;
+            if (poolUsed < pool.Count) bucket = pool[poolUsed++];
+            else { bucket = new ItemBucket(); pool.Add(bucket); poolUsed++; }
+            bucket.Reset(itemName);
+            return bucket;
         }
     }
 
@@ -315,33 +333,42 @@ namespace CityPerformance
         public T EntryAt(int index) => buffer[index].Entry;
     }
 
-    // Tracks cached cleanliness state for a BuildingRegistration so unchanged dirt lists skip O(D) scans
-    // and clean buildings skip hourly SimulateCleaning loops and redundant indoor tile visual refreshes.
-    public sealed class CleanlinessCacheEntry
+    // Per-hour scoped snapshot of the active indoor building's dirtiness values so BuildingCleanlinessHelper.RunHourly
+    // skips UpdateDirtinessInCurrentBuilding if and only if no single DirtSpot changed during that hourly tick.
+    public sealed class IndoorDirtSnapshot
     {
-        public object DirtListRef;
-        public int DirtCount;
-        public float Cleanliness;
-        public float MaxDirtiness;
-        public bool Valid;
-        public bool VisualDirty = true;
+        private object buildingRef;
+        private object listRef;
+        private readonly List<float> values = new List<float>(256);
+        public bool Active { get; private set; }
 
-        public void Invalidate()
+        public void Clear()
         {
-            Valid = false;
-            VisualDirty = true;
+            buildingRef = null;
+            listRef = null;
+            values.Clear();
+            Active = false;
         }
 
-        public bool Matches(object listRef, int count) =>
-            Valid && ReferenceEquals(DirtListRef, listRef) && DirtCount == count;
-
-        public void Store(object listRef, int count, float cleanliness, float maxDirtiness)
+        public void Capture(object building, object dirtList, int count, Func<int, float> getDirtiness)
         {
-            DirtListRef = listRef;
-            DirtCount = count;
-            Cleanliness = cleanliness;
-            MaxDirtiness = maxDirtiness;
-            Valid = true;
+            buildingRef = building;
+            listRef = dirtList;
+            values.Clear();
+            if (values.Capacity < count) values.Capacity = count;
+            for (int i = 0; i < count; i++) values.Add(getDirtiness(i));
+            Active = true;
+        }
+
+        public bool MatchesUnchanged(object building, object dirtList, int count, Func<int, float> getDirtiness)
+        {
+            if (!Active || !ReferenceEquals(buildingRef, building) || !ReferenceEquals(listRef, dirtList) || values.Count != count)
+                return false;
+            for (int i = 0; i < count; i++)
+            {
+                if (!values[i].Equals(getDirtiness(i))) return false;
+            }
+            return true;
         }
     }
 }

@@ -89,7 +89,7 @@ namespace CityPerformance
             internal volatile bool Done;
             internal bool Abort, Validate, Matched, OwnsCounter;
             internal string NativeTemp, MetadataPath, Metadata, Error, TempPrefix, Sections;
-            internal int Frame, Day, Objects, Plans, SchemaRevision, CaptureGc0, CaptureGc1, CaptureGc2, CacheHits, CachedSubtrees, SharedImmutables;
+            internal int Frame, Day, Objects, Plans, SchemaRevision, CaptureGc0, CaptureGc1, CaptureGc2, CacheHits, CachedSubtrees;
             internal long Elements, CaptureBytes, RawBytes, DiskBytes;
             internal double PrepareMs, CaptureMs, MainMs, SerializeMs, CompressMs, CommitMs, WorkerMs;
         }
@@ -213,6 +213,8 @@ namespace CityPerformance
                     }
                     finally
                     {
+                        lastCaptureObjects = copier.TrackedAliasCount;
+                        copier.ReleaseBuffers();
                         if (todosStripped)
                         {
                             try { SaveHookCompat.EndCapture(source, todoState, captureEx); }
@@ -224,13 +226,12 @@ namespace CityPerformance
                             }
                         }
                     }
-                    lastCaptureObjects = copier.TrackedAliasCount;
                     GameSaveSnapshot.PrepareWorker();
                     var job = new Job { Snapshot = snapshot, Source = new WeakReference<GameInstance>(source),
                         NativeTemp = (string)pathField.GetValue(data), Validate = NeedsValidation(GameSaveSnapshot.Schema.Revision), OwnsCounter = true,
                         Frame = UnityEngine.Time.frameCount, Day = snapshot.Day, Objects = copier.Objects,
                         Elements = copier.ElementCount, Plans = GameSaveSnapshot.Schema.PlanCount, SchemaRevision = GameSaveSnapshot.Schema.Revision,
-                        CacheHits = 0, CachedSubtrees = 0, SharedImmutables = copier.SharedImmutables,
+                        CacheHits = 0, CachedSubtrees = 0,
                         PrepareMs = Ms(start - current.Start), CaptureMs = Ms(Stopwatch.GetTimestamp() - start),
                         CaptureBytes = CaptureAllocatedBytes() - allocated,
                         CaptureGc0 = GC.CollectionCount(0) - gc0, CaptureGc1 = GC.CollectionCount(1) - gc1, CaptureGc2 = GC.CollectionCount(2) - gc2 };
@@ -430,6 +431,8 @@ namespace CityPerformance
             if (job.Error != null)
             {
                 Faulted = true;
+                validated = false;
+                validatedRevision = 0;
                 if (job.OwnsCounter)
                 {
                     if (job.Source.TryGetTarget(out var source) && ReferenceEquals(source, SaveGameManager.Current)) SaveGameManager.MarkChange();
@@ -441,14 +444,12 @@ namespace CityPerformance
             {
                 validated = true;
                 validatedRevision = job.SchemaRevision;
-                SaveValidationReceipt(job.SchemaRevision);
             }
             string report = string.Format(CultureInfo.InvariantCulture,
                 "AUTOSAVE mode={0}; frame={1}; day={2}; prepare_ms={3:F3}; capture_ms={4:F3}; capture_alloc_bytes={5}; objects={6}; elements={7}; plans={8}; main_call_ms={9:F3}; worker_serialize_ms={10:F3}; worker_compress_ms={11:F3}; commit_ms={12:F3}; worker_elapsed_ms={13:F3}; raw_bytes={14}; compressed_bytes={15}; byte_match={16}; error={17}",
                 job.Validate ? "validation" : "background", job.Frame, job.Day, job.PrepareMs, job.CaptureMs, job.CaptureBytes, job.Objects, job.Elements, job.Plans,
                 job.MainMs, job.SerializeMs, job.CompressMs, job.CommitMs, job.WorkerMs, job.RawBytes, job.DiskBytes, job.Matched, job.Error ?? "none");
             report += "; cache_hits=" + job.CacheHits + "; cached_subtrees=" + job.CachedSubtrees +
-                "; shared_immutables=" + job.SharedImmutables +
                 "; capture_gc_gen0=" + job.CaptureGc0 + "; capture_gc_gen1=" + job.CaptureGc1 +
                 "; capture_gc_gen2=" + job.CaptureGc2 + "; capture_sections=" + job.Sections;
             reports.Enqueue(report); while (reports.Count > 32) reports.Dequeue();
@@ -483,73 +484,17 @@ namespace CityPerformance
             }
             Tick();
         }
-        private const string ValidationReceiptKey = "m:" + PerformanceMod.Id + ":autosave_validated_receipt";
-        private static string ComputeValidationFingerprint(int revision)
-        {
-            try
-            {
-                string gameVersion = GameVersion.GetCurrent()?.GetFullVersionString() ?? "";
-                string gameHash = FileSha256(typeof(GameInstance).Assembly.Location);
-                string modHash = FileSha256(typeof(BackgroundSaves).Assembly.Location);
-                if (string.IsNullOrEmpty(gameVersion) || string.IsNullOrEmpty(gameHash) || string.IsNullOrEmpty(modHash)) return null;
-                var loadedAsms = AppDomain.CurrentDomain.GetAssemblies()
-                    .Where(a => !a.IsDynamic)
-                    .Select(a => a.FullName ?? "")
-                    .OrderBy(s => s, StringComparer.Ordinal);
-                string raw = "v2|" + gameVersion + "|" + gameHash + "|" + PerformanceMod.Version + "|" + modHash + "|" + revision + "|" + string.Join(";", loadedAsms);
-                using (var sha = SHA256.Create())
-                    return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(raw))).Replace("-", "").ToLowerInvariant();
-            }
-            catch { return null; }
-        }
-        private static string FileSha256(string path)
-        {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-            using (var sha = SHA256.Create())
-            using (var stream = File.OpenRead(path))
-                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-        }
-        private static void SaveValidationReceipt(int revision)
-        {
-            try
-            {
-                string fp = ComputeValidationFingerprint(revision);
-                if (string.IsNullOrEmpty(fp)) return;
-                UnityEngine.PlayerPrefs.SetString(ValidationReceiptKey, fp);
-                UnityEngine.PlayerPrefs.Save();
-            }
-            catch { /* Receipt persistence is optional; offline hosts have no PlayerPrefs. */ }
-        }
-        private static bool TryLoadValidationReceipt(int revision)
-        {
-            try
-            {
-                string fp = ComputeValidationFingerprint(revision);
-                if (string.IsNullOrEmpty(fp)) return false;
-                return string.Equals(UnityEngine.PlayerPrefs.GetString(ValidationReceiptKey, ""), fp, StringComparison.Ordinal);
-            }
-            catch { return false; }
-        }
         internal static bool NeedsValidation(int revision) => !validated || revision != validatedRevision;
         internal static void OnApplicationQuit() { quitting = true; Drain(); }
-        internal static void Stop() { lastCaptureObjects = 0; Drain(); installed = false; validated = false; }
+        internal static void Stop() { lastCaptureObjects = 0; GameSaveSnapshot.Schema?.ClearPooledBuffers(); Drain(); installed = false; validated = false; validatedRevision = 0; }
         internal static void StartCity()
         {
             lastCaptureObjects = 0;
+            GameSaveSnapshot.Schema?.ClearPooledBuffers();
             Drain();
             reports.Clear();
-            int rev = GameSaveSnapshot.Schema != null ? GameSaveSnapshot.Schema.Revision : 0;
-            if (installed && rev > 0 && TryLoadValidationReceipt(rev))
-            {
-                validated = true;
-                validatedRevision = rev;
-                PerformanceMod.Log("AUTOSAVE validation receipt matched (schema_revision=" + rev + "); skipping redundant synchronous native validation.");
-            }
-            else
-            {
-                validated = false;
-                validatedRevision = 0;
-            }
+            validated = false;
+            validatedRevision = 0;
         }
         internal static void SetEnabled(bool value)
         {
