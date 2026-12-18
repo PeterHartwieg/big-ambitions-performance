@@ -120,6 +120,51 @@ static class OptimizationChecks
         check(market.GetMarketEventImpact("coffee", "midtown") == 20, "market demand combines global and neighborhood impacts");
         check(market.GetMarketEventImpact("coffee", "garment") == 15, "market demand excludes other neighborhoods");
         check(market.GetWeeklyExport("coffee") == 450 && market.GetWeeklyExport("tea") == 0, "weekly exports aggregate by item");
+
+        // OrderHistoryAccumulator exact order & multi-price parity
+        var acc = new OrderHistoryAccumulator();
+        acc.RecordCustomer(14, true);
+        acc.RecordSale("burger", 10f, 3f);
+        acc.RecordSale("fries", 5f, 1.5f);
+        acc.RecordCustomer(9, true);
+        acc.RecordSale("burger", 10f, 3f);
+        acc.RecordCustomer(14, true);
+        acc.RecordSale("burger", 12f, 3f);
+        acc.RecordCustomer(0, false); // null timestamp still counts customer
+        check(acc.TotalCustomers == 4, "order history counts all paid customers including null timestamp");
+        check(acc.Hours.Count == 2 && acc.Hours[0].Hour == 14 && acc.Hours[0].Customers == 2 && acc.Hours[1].Hour == 9 && acc.Hours[1].Customers == 1,
+            "order history preserves first-seen hour order and aggregates counts");
+        check(acc.Items.Count == 2 && acc.Items[0].ItemName == "burger" && acc.Items[0].Amount == 3 && acc.Items[0].TotalPrice == 32.0 &&
+            acc.Items[0].MultiPrices.Count == 2 && acc.Items[0].MultiPrices[0] == (10f, 2) && acc.Items[0].MultiPrices[1] == (12f, 1),
+            "order history multi-price breakdown preserves exact prices and counts");
+        check(acc.Items[1].ItemName == "fries" && acc.Items[1].HasSinglePrice && acc.Items[1].SinglePrice == 5f && acc.Items[1].SinglePriceAmount == 1 &&
+            (acc.Items[1].MultiPrices == null || acc.Items[1].MultiPrices.Count == 0),
+            "single-price items stay on zero-dictionary inline fast path");
+        acc.Reset();
+        acc.RecordCustomer(8, true);
+        acc.RecordSale("coffee", 4f, 1f);
+        check(acc.TotalCustomers == 1 && acc.Hours.Count == 1 && acc.Hours[0].Hour == 8 && acc.Items.Count == 1 && acc.Items[0].ItemName == "coffee",
+            "order history accumulator resets and reuses buckets cleanly");
+
+        // DemandRanker precomputed descending sort
+        var ranker = new DemandRanker<string>();
+        ranker.Add("low", 20f);
+        ranker.Add("high", 95f);
+        ranker.Add("mid", 60f);
+        ranker.SortDescending();
+        check(ranker.Count == 3 && ranker.EntryAt(0) == "high" && ranker.EntryAt(1) == "mid" && ranker.EntryAt(2) == "low",
+            "demand ranker sorts entries descending by precomputed demand");
+
+        // CleanlinessCacheEntry lifecycle
+        var dirtList = new List<int> { 1, 2, 3 };
+        var clean = new CleanlinessCacheEntry();
+        check(!clean.Matches(dirtList, 3) && clean.VisualDirty, "new cleanliness cache entry starts invalid and visual-dirty");
+        clean.Store(dirtList, 3, 100f, 0f);
+        clean.VisualDirty = false;
+        check(clean.Matches(dirtList, 3) && !clean.Matches(dirtList, 4) && !clean.Matches(new List<int> { 1, 2, 3 }, 3),
+            "cleanliness cache validates both list identity and element count");
+        clean.Invalidate();
+        check(!clean.Matches(dirtList, 3) && clean.VisualDirty, "cleanliness invalidation marks both cache and visuals dirty");
     }
 
     private static void CheckStaffingCore(Action<bool, string> check)

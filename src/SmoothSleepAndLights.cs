@@ -15,12 +15,13 @@ namespace CityPerformance
     {
         internal static volatile bool Enabled = true, Faulted;
         private static bool installed;
-        private static MethodInfo mRunTick, mUpdateLight;
+        private static MethodInfo mRunTick, mUpdateLight, mRunMidnightAutoSave, mTryRunPendingMidnightAutoSave;
+        private static FieldInfo fPendingMidnightAutoSave;
         private static readonly SleepPacer pacer = new SleepPacer(60f, 30f, 14.0);
         private static readonly DeferredLightQueue lightQueue = new DeferredLightQueue(32, 1.0);
-        private static bool inMainTick, drainingLights;
+        private static bool inMainTick, drainingLights, deferredMidnightSave;
         private const float NearDistanceSq = 120f * 120f;
-        private static long sleepStepsClamped, lightsDeferred;
+        private static long sleepStepsClamped, lightsDeferred, midnightSavesDecoupled;
 
         internal static void Install()
         {
@@ -35,6 +36,9 @@ namespace CityPerformance
                 }
                 mRunTick = AccessTools.DeclaredMethod(typeof(GameManager), "RunMainGameTick", new[] { typeof(float) });
                 mUpdateLight = AccessTools.DeclaredMethod(typeof(CityBuildingController), "UpdateIndoorOutdoorLight", Type.EmptyTypes);
+                mRunMidnightAutoSave = AccessTools.DeclaredMethod(typeof(GameManager), "RunMidNightAutoSave", Type.EmptyTypes);
+                mTryRunPendingMidnightAutoSave = AccessTools.DeclaredMethod(typeof(GameManager), "TryRunPendingMidnightAutoSave", Type.EmptyTypes);
+                fPendingMidnightAutoSave = AccessTools.Field(typeof(GameManager), "PendingMidnightAutoSave");
                 if (mRunTick == null || mUpdateLight == null)
                 {
                     PerformanceMod.Log("Not active: smooth sleep & hourly lights (method signatures changed).");
@@ -50,8 +54,13 @@ namespace CityPerformance
                     finalizer: new HarmonyMethod(typeof(SmoothSleepAndLights), nameof(RunTickFinalizer)));
                 PerformanceMod.Harmony.Patch(mUpdateLight,
                     prefix: new HarmonyMethod(typeof(SmoothSleepAndLights), nameof(UpdateLightPrefix)));
+                if (mRunMidnightAutoSave != null && mTryRunPendingMidnightAutoSave != null && fPendingMidnightAutoSave != null)
+                {
+                    PerformanceMod.Harmony.Patch(mRunMidnightAutoSave,
+                        prefix: new HarmonyMethod(typeof(SmoothSleepAndLights), nameof(RunMidnightAutoSavePrefix)));
+                }
                 installed = true;
-                PerformanceMod.Log("Active: TimeMachine per-frame pacing and deferred distant hourly building lights; defaults on.");
+                PerformanceMod.Log("Active: TimeMachine per-frame pacing, deferred distant hourly building lights, and decoupled Hour-23 midnight autosave; defaults on.");
             }
             catch (Exception e)
             {
@@ -61,7 +70,8 @@ namespace CityPerformance
         }
 
         private static bool Conflict() =>
-            ForeignPatches.Conflict(ForeignPatchCatalog.SmoothSleep, "smooth sleep & hourly lights", mRunTick, mUpdateLight);
+            ForeignPatches.Conflict(ForeignPatchCatalog.SmoothSleep, "smooth sleep & hourly lights",
+                mRunMidnightAutoSave != null ? new[] { mRunTick, mUpdateLight, mRunMidnightAutoSave } : new[] { mRunTick, mUpdateLight });
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
 
@@ -128,8 +138,44 @@ namespace CityPerformance
             }
         }
 
+        private static bool RunMidnightAutoSavePrefix()
+        {
+            if (!Active || !inMainTick || fPendingMidnightAutoSave == null || mTryRunPendingMidnightAutoSave == null) return true;
+            var tm = InstanceBehavior<UIs>.Instance?.timeMachine;
+            if (tm != null && tm.isRunning) return true;
+            try
+            {
+                var current = SaveGameManager.Current;
+                if (current == null || current.Hour != 23 || Helpers.EnergyHelper.goingToHospital || GameManager.preventAutoSave) return true;
+                // Decouple the Hour-23 midnight autosave off the hourly tick frame onto the very next quiet frame
+                // using the game's own PendingMidnightAutoSave mechanism (0 game-time drift, avoids stacking spikes).
+                fPendingMidnightAutoSave.SetValue(null, true);
+                deferredMidnightSave = true;
+                midnightSavesDecoupled++;
+                return false;
+            }
+            catch (Exception e)
+            {
+                deferredMidnightSave = false;
+                PerformanceMod.Log("Decoupled midnight autosave fell back to native: " + e.Message);
+                return true;
+            }
+        }
+
         internal static void Tick()
         {
+            if (deferredMidnightSave)
+            {
+                if (UI.Load.LoadScene.isLoading || !PerformanceMod.Loaded || !CityEntry.Ready)
+                {
+                    deferredMidnightSave = false;
+                }
+                else if (!GameManager.preventAutoSave && !Helpers.EnergyHelper.goingToHospital && !SaveGameManager.SavingGameInProgress)
+                {
+                    deferredMidnightSave = false;
+                    mTryRunPendingMidnightAutoSave?.Invoke(null, null);
+                }
+            }
             if (lightQueue.PendingCount == 0) return;
             if (UI.Load.LoadScene.isLoading || !PerformanceMod.Loaded || !CityEntry.Ready)
             {
@@ -191,7 +237,8 @@ namespace CityPerformance
             lightQueue.Clear();
             inMainTick = false;
             drainingLights = false;
-            sleepStepsClamped = lightsDeferred = 0;
+            deferredMidnightSave = false;
+            sleepStepsClamped = lightsDeferred = midnightSavesDecoupled = 0;
         }
 
         internal static void EndCity()
@@ -200,19 +247,30 @@ namespace CityPerformance
             lightQueue.Clear();
             inMainTick = false;
             drainingLights = false;
+            deferredMidnightSave = false;
         }
 
         internal static void SetEnabled(bool value)
         {
             Enabled = value;
-            if (!value) FlushPendingLights();
+            if (!value)
+            {
+                FlushPendingLights();
+                if (deferredMidnightSave)
+                {
+                    deferredMidnightSave = false;
+                    if (!GameManager.preventAutoSave && !Helpers.EnergyHelper.goingToHospital && !UI.Load.LoadScene.isLoading)
+                        mTryRunPendingMidnightAutoSave?.Invoke(null, null);
+                }
+            }
             PerformanceMod.Log("Smooth sleep & hourly lights requested=" + value + "; installed=" + installed + "; faulted=" + Faulted);
         }
 
         internal static void Describe(List<string> output)
         {
             output.Add("smooth_sleep_requested=" + Enabled + "; installed=" + installed + "; faulted=" + Faulted +
-                "; sleep_steps_clamped=" + sleepStepsClamped + "; lights_deferred=" + lightsDeferred);
+                "; sleep_steps_clamped=" + sleepStepsClamped + "; lights_deferred=" + lightsDeferred +
+                "; midnight_saves_decoupled=" + midnightSavesDecoupled);
         }
     }
 }

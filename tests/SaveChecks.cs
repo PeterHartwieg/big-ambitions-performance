@@ -77,6 +77,7 @@ internal static class SaveChecks
         Refuses(() => new SaveSnapshotCopy(schema, -1).Copy(new List<int> { 1 }), "capture deadline refuses expensive continuation");
         var deep = new Record(); var cursor = deep; for (int i = 0; i < 150; i++) { cursor.Alias = new Record(); cursor = cursor.Alias; }
         Refuses(() => new SaveSnapshotCopy(schema).Copy(deep), "excessive graph depth refused");
+        CheckFastSnapshotPaths(check);
         string dir = Path.Combine(Path.GetTempPath(), "city-save-check-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
         try
         {
@@ -136,5 +137,72 @@ internal static class SaveChecks
             check(File.ReadAllText(dest) == "first" && File.ReadAllText(dest + ".meta") == "first-meta", "first save publishes without existing backup");
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    private class ImmItem { public string Name; public bool Ready; }
+    private sealed class ImmSubItem : ImmItem { public int Extra; }
+    private sealed class FastLeaf { public int X; public float Dirt; }
+    private sealed class NonTrivialCtorRecord
+    {
+        public static int CtorCalls;
+        public string Id;
+        public List<int> Values;
+        public NonTrivialCtorRecord() { CtorCalls++; Id = "generated"; }
+    }
+    private sealed class FastRoot
+    {
+        public ImmItem SharedAddrA;
+        public ImmItem SharedAddrB;
+        public ImmItem SubAddr;
+        public List<ImmItem> GuardedItems;
+        public List<FastLeaf> Leaves;
+        public Dictionary<string, NonTrivialCtorRecord> Records;
+    }
+    static void CheckFastSnapshotPaths(Action<bool, string> check)
+    {
+        var fastSchema = new SaveSnapshotSchema(
+            t => t.Assembly == typeof(SaveChecks).Assembly ? t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null,
+            typeof(FastRoot),
+            immutableTypes: new[] { typeof(ImmItem) },
+            immutableListField: f => f.DeclaringType == typeof(FastRoot) && f.Name == nameof(FastRoot.GuardedItems),
+            immutableElementGuard: x => !(x is ImmItem ii) || ii.Ready,
+            noAliasTypes: new[] { typeof(FastLeaf), typeof(List<FastLeaf>), typeof(NonTrivialCtorRecord), typeof(List<int>) });
+        fastSchema.Prepare(typeof(FastRoot));
+
+        var sharedAddr = new ImmItem { Name = "Main St", Ready = true };
+        var subAddr = new ImmSubItem { Name = "Sub", Ready = true, Extra = 7 };
+        var unready = new ImmItem { Name = "Pending", Ready = false };
+        var leaf = new FastLeaf { X = 3, Dirt = 12.5f };
+        NonTrivialCtorRecord.CtorCalls = 0;
+        var rec = new NonTrivialCtorRecord { Id = "keep-me", Values = new List<int> { 4, 5 } };
+        int ctorsBefore = NonTrivialCtorRecord.CtorCalls;
+
+        var root = new FastRoot
+        {
+            SharedAddrA = sharedAddr,
+            SharedAddrB = sharedAddr,
+            SubAddr = subAddr,
+            GuardedItems = new List<ImmItem> { sharedAddr, unready, subAddr },
+            Leaves = new List<FastLeaf> { leaf },
+            Records = new Dictionary<string, NonTrivialCtorRecord> { ["k1"] = rec }
+        };
+        var copier = new SaveSnapshotCopy(fastSchema, 5000);
+        var snap = (FastRoot)copier.Copy(root);
+
+        check(ReferenceEquals(snap.SharedAddrA, sharedAddr) && ReferenceEquals(snap.SharedAddrB, sharedAddr),
+            "immutable exact-type records share reference and preserve aliases");
+        check(!ReferenceEquals(snap.SubAddr, subAddr) && ((ImmSubItem)snap.SubAddr).Extra == 7,
+            "subclass of immutable type falls back to deep clone");
+        check(!ReferenceEquals(snap.GuardedItems, root.GuardedItems) &&
+            ReferenceEquals(snap.GuardedItems[0], sharedAddr) &&
+            !ReferenceEquals(snap.GuardedItems[1], unready) &&
+            !ReferenceEquals(snap.GuardedItems[2], subAddr),
+            "immutable list clones container, shares guarded ready exact elements, and deep-clones unready/subclasses");
+        leaf.Dirt = 99f;
+        check(!ReferenceEquals(snap.Leaves, root.Leaves) && !ReferenceEquals(snap.Leaves[0], leaf) && snap.Leaves[0].Dirt == 12.5f,
+            "no-alias trivial-ctor pure leaf list deep-clones and stays isolated from live mutation");
+        rec.Id = "mutated"; rec.Values.Add(99);
+        check(NonTrivialCtorRecord.CtorCalls == ctorsBefore && snap.Records["k1"].Id == "keep-me" && snap.Records["k1"].Values.Count == 2,
+            "non-trivial ctor record uses MemberwiseClone without invoking side-effectful ctor and isolates live mutation");
     }
 }

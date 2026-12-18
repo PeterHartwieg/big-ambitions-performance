@@ -48,7 +48,7 @@ namespace CityPerformance
             Step("preferences", () =>
             {
                 MidnightCleanup.Enabled = Pref("cleanup", 1);
-                MidnightCleanup.SetDelayMinutes(UnityEngine.PlayerPrefs.GetInt(Key("cleanupminutes"), 5));
+                MidnightCleanup.SetDelayMinutes(UnityEngine.PlayerPrefs.GetInt(Key("cleanupminutes"), 30));
             });
             Step("preferences", () => BackgroundSaves.Enabled = Pref("backgroundsaves", 1));
             Step("preferences", () => PortraitCache.Enabled = Pref("portraitcache", 1));
@@ -185,7 +185,7 @@ namespace CityPerformance
                     .AddSlider("cinematicdistance", "cityperformance:cinematicdistance", 100, 200, 150, x => CinematicWorld.DistancePercent = x, "cityperformance:percent")
                     .AddToggle("cameraaudio", "cityperformance:cameraaudio", true, x => CinematicWorld.AudioEnabled = x)
                     .AddToggle("cleanup", "cityperformance:cleanup", true, MidnightCleanup.SetEnabled)
-                    .AddSlider("cleanupminutes", "cityperformance:cleanupminutes", 1, 10, 5, MidnightCleanup.SetDelayMinutes, "cityperformance:minutes")
+                    .AddSlider("cleanupminutes", "cityperformance:cleanupminutes", 1, 60, 30, MidnightCleanup.SetDelayMinutes, "cityperformance:minutes")
                     .AddToggle("backgroundsaves", "cityperformance:backgroundsaves", true, BackgroundSaves.SetEnabled)
                     .AddToggle("portraitcache", "cityperformance:portraitcache", true, PortraitCache.SetEnabled)
                     .AddToggle("logoreadback", "cityperformance:logoreadback", true, LogoReadback.SetEnabled)
