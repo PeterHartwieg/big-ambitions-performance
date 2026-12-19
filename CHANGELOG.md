@@ -2,6 +2,7 @@
 
 ## 0.7.0
 
+- Offline checks passed for `tests/Tests.csproj` (536 checks), `DetailCheck --vanilla` (85 checks on Windows references and 86 on each Mac reference set), `SaveCheck --hooks` and `SaveCheck --roundtrip`. In-game validation on the Mac and Windows rigs is still pending.
 - Background autosaves (Autosave v2) use faster, type-specific copiers and track object references during capture. The snapshot stays fully isolated from the live city and preserves shared references within the copy. The first eligible autosave in every city session now checks the serialized snapshot against the game's output byte for byte. Capture no longer pools pointer buffers. City Performance rechecks default constructors for conflicting patches during compatibility checks and again after save hooks run, before the copier calls them.
 - Deferred cleanup now tracks growth in Unity and graphics memory since city load or the last completed sweep. With less than 64 MiB of growth, cleanup can skip hidden screens during the first half of the wait. Pending cleanup runs at the deadline or earlier if growth reaches 256 MiB, tracked allocations reach 80% of system RAM or Unity sends a lowMemory notification. The maximum wait (`cleanupminutes`) is now 1–60 minutes, with a default of 30 minutes. Existing settings are preserved.
 - Midnight optimization builds daily order history in one pass, preserving item order and price grouping, and calculates neighborhood demand keys once before sorting competitors' products.
