@@ -4,7 +4,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
     <AssemblyName>CityPerformance</AssemblyName>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <LangVersion>9</LangVersion>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
