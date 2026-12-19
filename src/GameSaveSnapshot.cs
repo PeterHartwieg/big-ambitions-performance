@@ -31,9 +31,23 @@ namespace CityPerformance
             if (!PerformanceMod.Verified) throw new NotSupportedException("Game version gate is off");
             string shape = CheckShape();
             if (shape != null) throw new NotSupportedException("Unexpected save shape: " + shape);
-            Schema = new SaveSnapshotSchema(Fields, typeof(GameInstance));
+            Schema = new SaveSnapshotSchema(Fields, typeof(GameInstance), IsUnpatchedConstructor);
             warmed.Clear();
             Schema.Prepare(typeof(GameInstance));
+        }
+        private static bool IsUnpatchedConstructor(ConstructorInfo ctor) => !ForeignPatches.HasAnyPatch(ctor);
+        internal static bool HasPatchedEmittedConstructor()
+        {
+            if (Schema == null) return false;
+            foreach (var ctor in Schema.EmittedConstructors)
+            {
+                if (ForeignPatches.HasAnyPatch(ctor))
+                {
+                    LastForeignReason = "late Harmony patch on snapshot record constructor " + (ctor.DeclaringType?.FullName ?? "?");
+                    return true;
+                }
+            }
+            return false;
         }
         // The members the snapshot and its worker rely on beyond compile-time bindings. Before the game version gate
         // these were held fixed by assembly digests; now they are checked by shape, and any surprise refuses.

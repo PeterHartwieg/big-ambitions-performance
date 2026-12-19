@@ -61,7 +61,7 @@ namespace CityPerformance
         }
 
         private static bool Conflict() =>
-            ForeignPatches.Conflict(ForeignPatchCatalog.SmoothSleep, "smooth sleep & hourly lights", mRunTick, mUpdateLight);
+            ForeignPatches.Conflict(ForeignPatchCatalog.SmoothSleep, "smooth sleep & hourly lights", new[] { mRunTick, mUpdateLight });
 
         private static bool Active => installed && Enabled && !Faulted && PerformanceMod.Loaded && CityEntry.Ready;
 

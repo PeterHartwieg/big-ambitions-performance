@@ -120,6 +120,21 @@ namespace CityPerformance
             }
         }
 
+        // True if any Harmony patch (including inner prefixes/postfixes) is attached, or if Harmony metadata is unreadable.
+        internal static bool HasAnyPatch(MethodBase target)
+        {
+            if (target == null) return true;
+            var info = Harmony.GetPatchInfo(target);
+            if (info == null) return false;
+            if (info.Prefixes.Count > 0 || info.Postfixes.Count > 0 || info.Transpilers.Count > 0 || info.Finalizers.Count > 0) return true;
+            if (innerPrefixes == null || innerPostfixes == null) return true;
+            var ip = innerPrefixes.GetValue(info) as IEnumerable<Patch>;
+            if (ip != null) foreach (var _ in ip) return true;
+            var ipo = innerPostfixes.GetValue(info) as IEnumerable<Patch>;
+            if (ipo != null) foreach (var _ in ipo) return true;
+            return false;
+        }
+
         // Adds the method's foreign patches; false when Harmony data cannot be read completely.
         internal static bool Collect(MethodBase target, Patches info, List<ForeignHook> hooks)
         {

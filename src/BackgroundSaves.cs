@@ -143,7 +143,7 @@ namespace CityPerformance
         {
             try
             {
-                if (!Conflict() && !GameSaveSnapshot.ForeignFormatterOrMultiplayer()) return true;
+                if (!Conflict() && !GameSaveSnapshot.ForeignFormatterOrMultiplayer() && !GameSaveSnapshot.HasPatchedEmittedConstructor()) return true;
                 string detail = SaveHookCompat.LastReason ?? GameSaveSnapshot.LastForeignReason ?? "unknown";
                 Faulted = true; PerformanceMod.Log("AUTOSAVE disabled: foreign save patch/formatter or multiplayer (" + detail + ").");
             }
@@ -204,6 +204,8 @@ namespace CityPerformance
                     try
                     {
                         SaveHookCompat.BeginCapture(source, out todosStripped, out todoState);
+                        if (GameSaveSnapshot.HasPatchedEmittedConstructor())
+                            throw new InvalidOperationException(GameSaveSnapshot.LastForeignReason ?? "late Harmony patch on snapshot record constructor");
                         snapshot = (GameInstance)copier.Copy(source);
                     }
                     catch (Exception ex)
@@ -213,6 +215,7 @@ namespace CityPerformance
                     }
                     finally
                     {
+                        lastCaptureObjects = copier.TrackedAliasCount;
                         if (todosStripped)
                         {
                             try { SaveHookCompat.EndCapture(source, todoState, captureEx); }
@@ -224,7 +227,6 @@ namespace CityPerformance
                             }
                         }
                     }
-                    lastCaptureObjects = copier.Objects;
                     GameSaveSnapshot.PrepareWorker();
                     var job = new Job { Snapshot = snapshot, Source = new WeakReference<GameInstance>(source),
                         NativeTemp = (string)pathField.GetValue(data), Validate = NeedsValidation(GameSaveSnapshot.Schema.Revision), OwnsCounter = true,
@@ -430,6 +432,8 @@ namespace CityPerformance
             if (job.Error != null)
             {
                 Faulted = true;
+                validated = false;
+                validatedRevision = 0;
                 if (job.OwnsCounter)
                 {
                     if (job.Source.TryGetTarget(out var source) && ReferenceEquals(source, SaveGameManager.Current)) SaveGameManager.MarkChange();
@@ -437,7 +441,11 @@ namespace CityPerformance
                     catch (Exception e) { PerformanceMod.Log("AUTOSAVE failure notification unavailable: " + e.Message); }
                 }
             }
-            else if (job.Validate && job.Matched) { validated = true; validatedRevision = job.SchemaRevision; }
+            else if (job.Validate && job.Matched)
+            {
+                validated = true;
+                validatedRevision = job.SchemaRevision;
+            }
             string report = string.Format(CultureInfo.InvariantCulture,
                 "AUTOSAVE mode={0}; frame={1}; day={2}; prepare_ms={3:F3}; capture_ms={4:F3}; capture_alloc_bytes={5}; objects={6}; elements={7}; plans={8}; main_call_ms={9:F3}; worker_serialize_ms={10:F3}; worker_compress_ms={11:F3}; commit_ms={12:F3}; worker_elapsed_ms={13:F3}; raw_bytes={14}; compressed_bytes={15}; byte_match={16}; error={17}",
                 job.Validate ? "validation" : "background", job.Frame, job.Day, job.PrepareMs, job.CaptureMs, job.CaptureBytes, job.Objects, job.Elements, job.Plans,
@@ -479,8 +487,16 @@ namespace CityPerformance
         }
         internal static bool NeedsValidation(int revision) => !validated || revision != validatedRevision;
         internal static void OnApplicationQuit() { quitting = true; Drain(); }
-        internal static void Stop() { lastCaptureObjects = 0; Drain(); installed = false; validated = false; }
-        internal static void StartCity() { lastCaptureObjects = 0; Drain(); validated = false; validatedRevision = 0; reports.Clear(); }
+        internal static void Stop() { lastCaptureObjects = 0; GameSaveSnapshot.Schema?.ResetSizeHint(); Drain(); installed = false; validated = false; validatedRevision = 0; }
+        internal static void StartCity()
+        {
+            lastCaptureObjects = 0;
+            GameSaveSnapshot.Schema?.ResetSizeHint();
+            Drain();
+            reports.Clear();
+            validated = false;
+            validatedRevision = 0;
+        }
         internal static void SetEnabled(bool value)
         {
             Enabled = value;

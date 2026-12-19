@@ -73,6 +73,7 @@ namespace CityPerformance
             return code;
         }
 
+        internal static bool MultiplayerActive => multiplayer;
         private static bool Conflict() => ForeignPatches.Conflict(ForeignPatchCatalog.Cleanup, "midnight cleanup deferral", target);
         private static void LowMemory() { pressure = true; }
         internal static bool IsMultiplayerAssembly(string name) => name != null &&
@@ -91,7 +92,18 @@ namespace CityPerformance
             // and coverage/audio can be disabled while HART still records.
             return mainHidden && !CinematicWorld.HasRecordingView();
         }
-        private static long Memory() => Profiler.GetTotalAllocatedMemoryLong();
+        private static long Memory()
+        {
+            long alloc = Profiler.GetTotalAllocatedMemoryLong();
+            if (alloc <= 0) return alloc;
+            try
+            {
+                long gfx = Profiler.GetAllocatedMemoryForGraphicsDriver();
+                if (gfx > 0 && alloc <= long.MaxValue - gfx) alloc += gfx;
+            }
+            catch { /* Graphics-driver telemetry is optional; Unity allocated heap remains authoritative. */ }
+            return alloc;
+        }
         private static bool MemoryPressure(long memory)
         {
             long physical = (long)SystemInfo.systemMemorySize * 1024 * 1024;
@@ -161,6 +173,7 @@ namespace CityPerformance
                 {
                     lastLatency = (Stopwatch.GetTimestamp() - startedTicks) * 1000.0 / Stopwatch.Frequency;
                     memoryAfter = ReadMemoryForReport();
+                    if (memoryAfter > 0) plan.ObserveBaseline(memoryAfter);
                     operation = null;
                     PerformanceMod.Log("CLEANUP completed frame=" + Time.frameCount + "; execution_frame=" + executionFrame +
                         "; completion_latency_ms=" + F(lastLatency) + "; memory_after_bytes=" + memoryAfter +
@@ -212,7 +225,9 @@ namespace CityPerformance
         }
         internal static void StartCity()
         {
-            plan.Clear(); pressure = false; nextPoll = 0;
+            plan.ResetSession(); pressure = false; nextPoll = 0;
+            long initial = ReadMemoryForReport();
+            if (initial > 0) plan.ObserveBaseline(initial);
             requests = deferred = coalesced = executions = 0; requestFrame = executionFrame = -1;
             lastReason = "none"; lastWait = lastLatency = 0;
             memoryBefore = memoryAfter = -1; lastBatch = 0; callMs = 0;
@@ -242,7 +257,8 @@ namespace CityPerformance
                 "; cleanup_maximum_wait_seconds=" + F(plan.DelaySeconds) + "; cleanup_pending_batch=" + plan.RequestsInBatch +
                 "; cleanup_pending_deadline_seconds=" + F(plan.DeadlineAt) + "; cleanup_last_batch=" + lastBatch +
                 "; cleanup_memory_before_bytes=" + memoryBefore + "; cleanup_memory_after_bytes=" + memoryAfter +
-                "; cleanup_observed_memory_drop_bytes=" + MemoryDrop() + "; cleanup_call_ms=" + F(callMs));
+                "; cleanup_observed_memory_drop_bytes=" + MemoryDrop() + "; cleanup_call_ms=" + F(callMs) +
+                "; cleanup_skipped_flat_hidden=" + plan.SkippedFlatHidden + "; cleanup_baseline_memory_bytes=" + plan.BaselineMemory);
         }
         private static string MemoryDrop() => memoryBefore < 0 || memoryAfter < 0 ? "NA" :
             (memoryBefore - memoryAfter).ToString(CultureInfo.InvariantCulture);
