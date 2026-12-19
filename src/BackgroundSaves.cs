@@ -204,6 +204,8 @@ namespace CityPerformance
                     try
                     {
                         SaveHookCompat.BeginCapture(source, out todosStripped, out todoState);
+                        if (GameSaveSnapshot.HasPatchedEmittedConstructor())
+                            throw new InvalidOperationException(GameSaveSnapshot.LastForeignReason ?? "late Harmony patch on snapshot record constructor");
                         snapshot = (GameInstance)copier.Copy(source);
                     }
                     catch (Exception ex)

@@ -63,7 +63,7 @@ Food Trucks: prefixes `FoodTrucks.Patches.CloseCrewDay` (calls `HireCrew.BeforeP
 
 ### Midnight adLogo, market, orderHistory, competition, and hourly pricing, foodDelivery
 
-No foreign owner found on `AdManager.HasLogoKey`, `ProductMarketHelper.UpdateMarketDemands`, `BusinessHelper.CreateDailyOrderHistory`/`AddOrderHour`/`AddOrderSales`/`DailyItemSales.AddEntry`/`DailyItemSales.CreateReport`, `CompetitionHelper.GetItemsOrderedByDemand`/`GetItemDemand`, `PricingManagerHelper.RunHourly`/`PricingManagerPlan.BuildLowestRivalPrices`/`PricingManagerPlan.IsUpdateDue`/`BusinessTypeHelper.GetData`/`BuildingRegistration.GetListOfItemsForSale`, or `FoodDeliveryJobHelper.RunHourly`/`RefreshOfferPresentation`/`CityMapFilters.ApplyFilters`/`ItemWarningIconManager.RefreshCurrentBuildingWarningIcons`. No entries; any foreign patch refuses that group.
+No foreign owner found on `AdManager.HasLogoKey`, `ProductMarketHelper.UpdateMarketDemands`, `BusinessHelper.CreateDailyOrderHistory`/`AddOrderHour`/`AddOrderSales`/`DailyItemSales..ctor`/`DailyItemSales.AddEntry`/`DailyItemSales.CreateReport`, `CompetitionHelper.GetItemsOrderedByDemand`/`GetItemDemand`, `PricingManagerHelper.RunHourly`/`PricingManagerPlan.BuildLowestRivalPrices`/`PricingManagerPlan.IsUpdateDue`/`BusinessTypeHelper.GetData`/`TaggedScriptableObject.HasTag(int)`/`BuildingRegistration.GetListOfItemsForSale`, or `FoodDeliveryJobHelper.RunHourly`/`RefreshOfferPresentation`/`CityMapFilters.ApplyFilters`/`ItemWarningIconManager.RefreshCurrentBuildingWarningIcons`. No entries; any foreign patch refuses that group.
 
 ### Alerts (`TasksUI.SortTodoTasks`, `UpdateTask`, `LateUpdate`, `CheckForCompletedTodoTasks`, HR plan lookup)
 

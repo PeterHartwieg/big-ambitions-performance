@@ -37,9 +37,10 @@ namespace CityPerformance
         private static MethodInfo mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport;
         private static MethodInfo mGetBizSales, mGetBizPurchases;
         private static MethodInfo mCreateDailyOrderHistory, mAddOrderHour, mAddOrderSales, mDailyItemAddEntry, mDailyItemCreateReport;
+        private static ConstructorInfo cDailyItemSalesCtor;
         private static MethodInfo mGetItemsOrderedByDemand, mGetItemDemand;
         private static FieldInfo fSortedMarketEntries, fSortedDemandedItems;
-        private static MethodInfo mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mGetItemsForSale, mPlanIsUpdateDue;
+        private static MethodInfo mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mBusinessTypeHasTag, mGetItemsForSale, mPlanIsUpdateDue;
         private static MethodInfo mFoodDeliveryRunHourly, mRefreshOfferPresentation, mMapApplyFilters, mRefreshWarningIcons;
 
         private static readonly MoneyBatchScope moneyBatch = new MoneyBatchScope();
@@ -96,6 +97,7 @@ namespace CityPerformance
                 mAddOrderHour = AccessTools.DeclaredMethod(typeof(BusinessHelper), "AddOrderHour");
                 mAddOrderSales = AccessTools.DeclaredMethod(typeof(BusinessHelper), "AddOrderSales");
                 var tDailyItemSales = typeof(BusinessHelper).GetNestedType("DailyItemSales", BindingFlags.NonPublic | BindingFlags.Public);
+                cDailyItemSalesCtor = tDailyItemSales?.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(string) }, null);
                 mDailyItemAddEntry = tDailyItemSales != null ? AccessTools.DeclaredMethod(tDailyItemSales, "AddEntry") : null;
                 mDailyItemCreateReport = tDailyItemSales != null ? AccessTools.DeclaredMethod(tDailyItemSales, "CreateReport") : null;
                 mGetItemsOrderedByDemand = AccessTools.DeclaredMethod(typeof(CompetitionHelper), "GetItemsOrderedByDemand", new[] { typeof(string) });
@@ -105,6 +107,7 @@ namespace CityPerformance
                 mPricingRunHourly = AccessTools.DeclaredMethod(typeof(PricingManagerHelper), "RunHourly", Type.EmptyTypes);
                 mBuildLowestRivalPrices = AccessTools.DeclaredMethod(typeof(PricingManagerPlan), "BuildLowestRivalPrices", Type.EmptyTypes);
                 mGetBizData = AccessTools.DeclaredMethod(typeof(BusinessTypeHelper), "GetData", new[] { typeof(BuildingRegistration) });
+                mBusinessTypeHasTag = AccessTools.DeclaredMethod(typeof(TaggedScriptableObject), "HasTag", new[] { typeof(int) });
                 mGetItemsForSale = AccessTools.DeclaredMethod(typeof(BuildingRegistration), "GetListOfItemsForSale", Type.EmptyTypes);
                 mPlanIsUpdateDue = AccessTools.DeclaredMethod(typeof(PricingManagerPlan), "IsUpdateDue", Type.EmptyTypes);
                 mFoodDeliveryRunHourly = AccessTools.DeclaredMethod(typeof(FoodDeliveryJobHelper), "RunHourly", Type.EmptyTypes);
@@ -163,7 +166,7 @@ namespace CityPerformance
                 PerformanceMod.Harmony.Patch(mGetWeeklyExport,
                     prefix: new HarmonyMethod(typeof(MidnightOptimization), nameof(GetWeeklyExportPrefix)));
 
-                // Allocation-free O(N) BusinessHelper.CreateDailyOrderHistory
+                // Low-allocation O(N) BusinessHelper.CreateDailyOrderHistory
                 if (mCreateDailyOrderHistory != null)
                 {
                     PerformanceMod.Harmony.Patch(mCreateDailyOrderHistory,
@@ -210,7 +213,7 @@ namespace CityPerformance
             }
         }
 
-        private static bool Group(string guard, params MethodInfo[] methods) =>
+        private static bool Group(string guard, params MethodBase[] methods) =>
             methods.All(m => m != null) && !ForeignPatches.Conflict(guard, guard.Replace('.', ' '), methods);
 
         private static void RevalidateConflicts(bool requireInstalled = true)
@@ -220,9 +223,9 @@ namespace CityPerformance
             moneyUiEnabled = Group(ForeignPatchCatalog.MidnightMoneyUi, mPayWages, mBizRunDaily, mTopbarAddTx, mReduceTxQueue);
             adLogoEnabled = Group(ForeignPatchCatalog.MidnightAdLogo, mAdHasLogoKey);
             marketEnabled = Group(ForeignPatchCatalog.MidnightMarket, mUpdateMarketDemands, mGetMarketEntry, mCalcDemand, mGetWeeklyExport);
-            orderHistoryEnabled = Group(ForeignPatchCatalog.MidnightOrderHistory, mCreateDailyOrderHistory, mAddOrderHour, mAddOrderSales, mDailyItemAddEntry, mDailyItemCreateReport);
+            orderHistoryEnabled = Group(ForeignPatchCatalog.MidnightOrderHistory, mCreateDailyOrderHistory, mAddOrderHour, mAddOrderSales, cDailyItemSalesCtor, mDailyItemAddEntry, mDailyItemCreateReport);
             competitionEnabled = fSortedMarketEntries != null && fSortedDemandedItems != null && Group(ForeignPatchCatalog.MidnightCompetition, mGetItemsOrderedByDemand, mGetItemDemand);
-            pricingEnabled = Group(ForeignPatchCatalog.HourlyPricing, mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mGetItemsForSale, mPlanIsUpdateDue);
+            pricingEnabled = Group(ForeignPatchCatalog.HourlyPricing, mPricingRunHourly, mBuildLowestRivalPrices, mGetBizData, mBusinessTypeHasTag, mGetItemsForSale, mPlanIsUpdateDue);
             foodDeliveryEnabled = Group(ForeignPatchCatalog.HourlyFoodDelivery, mFoodDeliveryRunHourly, mRefreshOfferPresentation, mMapApplyFilters, mRefreshWarningIcons);
             if (requireInstalled && (!financialEnabled || !moneyUiEnabled || !adLogoEnabled || !marketEnabled ||
                 !orderHistoryEnabled || !competitionEnabled || !pricingEnabled || !foodDeliveryEnabled))
@@ -496,7 +499,7 @@ namespace CityPerformance
             return false;
         }
 
-        // --- 5. Allocation-free O(N) BusinessHelper.CreateDailyOrderHistory ---
+        // --- 5. Low-allocation O(N) BusinessHelper.CreateDailyOrderHistory ---
         private static bool CreateDailyOrderHistoryPrefix(BuildingRegistration registration, ref OrderHistoryEntry __result)
         {
             if (!Active || !orderHistoryEnabled || registration == null) return true;

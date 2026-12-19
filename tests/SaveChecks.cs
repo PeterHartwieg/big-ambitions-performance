@@ -252,9 +252,11 @@ internal static class SaveChecks
         var warmSchema = new SaveSnapshotSchema(
             t => t.Assembly == typeof(SaveChecks).Assembly ? t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null);
         warmSchema.Prepare(typeof(WarmOuter));
+        check(warmSchema.WarmTypes.Contains(typeof(WarmLeaf)) && warmSchema.EmittedConstructors.Any(c => c.DeclaringType == typeof(WarmLeaf)),
+            "Prepare() warms nested declared types behind list elements and tracks emitted constructors before any Copy() call");
         var warmCopy = (WarmOuter)new SaveSnapshotCopy(warmSchema).Copy(new WarmOuter { Items = new List<WarmInner> { new WarmInner { Leaf = new WarmLeaf { Code = 7 } } } });
-        check(warmSchema.WarmTypes.Contains(typeof(WarmLeaf)) && warmSchema.EmittedConstructors.Any(c => c.DeclaringType == typeof(WarmLeaf)) && warmCopy.Items[0].Leaf.Code == 7,
-            "Prepare() warms nested declared types behind list elements and tracks emitted constructors for revalidation");
+        check(warmCopy.Items[0].Leaf.Code == 7,
+            "warmed nested list element copies cleanly");
 
         // Freshly allocated non-singleton stateful comparer sharing StringComparer.Ordinal's runtime type must be refused.
         var ordinalType = StringComparer.Ordinal.GetType();

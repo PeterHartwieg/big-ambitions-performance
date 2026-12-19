@@ -87,6 +87,15 @@ static class CleanupChecks
         check(batch.Due(260, postSweepMem + (60L * 1024 * 1024), true, false, false) == CleanupReason.None &&
             batch.Due(260, postSweepMem + CleanupPlan.MinimumEffectiveGrowthBytes, true, false, false) == CleanupReason.Hidden,
             "completed sweep resets low-water baseline to post-sweep memory for subsequent growth checks");
+        // Overlapping request queued during an in-flight sweep must adopt the post-sweep baseline without extending its deadline.
+        batch.ResetSession();
+        batch.SetDelaySeconds(1800);
+        batch.Request(300, dippedMem);
+        batch.ObserveBaseline(highLoadMem);
+        check(batch.RequestedAt == 300 && batch.DeadlineAt == 2100 && batch.MemoryAtRequest == highLoadMem &&
+            batch.Due(310, highLoadMem, false, false, false) == CleanupReason.None &&
+            batch.Due(320, highLoadMem + CleanupPlan.GrowthLimitBytes, false, false, false) == CleanupReason.MemoryPressure,
+            "overlapping request resets memory baseline on post-sweep observation while keeping its original deadline");
         batch.Clear();
         batch.Request(2200,baseMem);
         check(batch.Due(2199,baseMem,false,false,false)==CleanupReason.Deadline,"clock rollback still cannot strand a batched request");

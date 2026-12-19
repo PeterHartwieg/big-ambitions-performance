@@ -34,7 +34,9 @@ namespace CityPerformance
 
         public void ObserveBaseline(long memory)
         {
-            if (memory > 0) BaselineMemory = memory;
+            if (memory <= 0) return;
+            BaselineMemory = memory;
+            if (Pending) MemoryAtRequest = memory;
         }
 
         public bool Request(double now, long memory)
