@@ -4,13 +4,13 @@ Fields for the game's Mod Creator (Main menu > Mods > Mod Creator). This folder 
 
 ## Fields
 
-**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.6.0.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
+**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.7.0.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
 
 **Title:** `City Performance`
 
 **Target build:** `3682`, the game build the mod is compiled against. The behavior features follow the game version gate (game version `Big Ambitions (Build 3682)` plus the OS), not a file hash; see the README.
 
-**Version:** `0.6.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.6.0.zip`; file hashes: `build/CityPerformance.sha256`.
+**Version:** `0.7.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.7.0.zip`; file hashes: `build/CityPerformance.sha256`.
 
 **Thumbnail:** `workshop/preview.png`, the only image in the package root. Approved artwork; the build script copies it automatically. Gallery cards stay outside the runtime package.
 
@@ -96,24 +96,16 @@ Post bugs in this item's Workshop comments or discussions, one post per problem.
 The mod is free and stays free. If you'd like to say thanks, you can [url=https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN]support my Big Ambitions projects via PayPal[/url].
 ```
 
-**Change log** (current release), also in `workshop/CHANGENOTE-0.6.0.txt`:
+**Change log** (current release), also in `workshop/CHANGENOTE-0.7.0.txt`:
 
 ```
-[h2]City Performance 0.6.0[/h2]
-[b]The focus of this update is less work at midnight and when saving, especially in large saves with many businesses.[/b]
+[h2]City Performance 0.7.0[/h2]
+[b]This update focuses on background autosaves, memory cleanup and the work the game does at midnight and every hour.[/b]
 [list]
-[*][b]Midnight.[/b] The end-of-day financial summary no longer scans every transaction once per business. Expenses are gathered in one pass. Topbar money animations during the midnight wage and business runs are combined into one gain and one loss; the game's own money events still fire. Ad logo checks are remembered, and product market demand and weekly export lookups use an index instead of repeated scans.
-[*][b]Saving.[/b] Background autosaves and midnight saves now use a faster compression setting when City Performance compresses the save itself (not when Persistent City handles compression), and a larger capture time limit before falling back to the game's own save. Character portraits are cached by appearance and age, so an unchanged portrait is not rendered again, and the portrait files written for a save go out on a background thread. This also fixes the portrait texture leak during saves. Manual and quick saves still use the game's own save writer.
-[*][b]Four new options[/b] under Settings > Mods > City Performance, all on by default: portrait cache, midnight calculations and Topbar money batching, staffing/schedules/business alerts, and smooth sleeping with deferred hourly building lights. Like the other behavior features, they run on game versions proven on both Windows and Mac.
+[*][b]Background autosaves.[/b] City Performance now makes a fully separate copy of your city with less work during capture. On the first eligible autosave of each city session, it checks that the copy produces exactly the same save data as the game, byte for byte.
+[*][b]Memory cleanup.[/b] When memory use stays steady, cleanup can wait through short loading screens. It runs sooner if memory use grows by 256 MiB, reaches 80% of system RAM or the game receives a low-memory warning. You can set the maximum wait from 1 to 60 minutes. The new default is 30 minutes. Your existing setting carries over.
+[*][b]Midnight.[/b] The game builds each business's daily order history in one pass and looks up neighborhood demand once per item before sorting.
+[*][b]Hourly updates.[/b] Pricing plans in the same neighborhood share a list of possible rivals. When you're outdoors with the map closed, the game can skip refreshing food delivery offers that haven't changed.
 [/list]
-[b]Also in this update[/b]
-[list]
-[*][b]Staffing and alerts.[/b] Shift lookups, the business alerts list sort and HR plan lookups avoid repeated scans, and the schedule auto-fill worker runs at lower priority.
-[*][b]Sleeping and lights.[/b] The sleep time skip is paced per frame, and during normal play (not during an active sleep or time skip) hourly light updates for distant buildings are spread over the following frames. Turning the option off applies any that are still waiting.
-[*][b]Persistent City and Food Trucks.[/b] Background autosaves, midnight optimization, staffing, alerts and smooth sleep now work alongside both mods. CP checks which methods each mod hooks, not its file hash, so a Food Trucks update with the same hooks keeps working. The log names every other mod's patch a feature saw and whether it was accepted. Pedestrian refill hands over to Persistent City whichever mod loads first.
-[*][b]Real Life Overhaul 1.0.5.[/b] While RLO's district save holds records, that save uses the game's own save writer instead of a background save.
-[*][b]Windows and Mac.[/b] City Performance now checks the operating system and the game version instead of a single build file. Game versions that passed an in-game test on both Windows and Mac get the behavior features on both.
-[*][b]Business logos on the Mac.[/b] A new option, on by default, skips a GPU readback the Mac cannot do when the game draws a business logo and uses the game's own fallback directly. The logos look the same, and Player.log no longer fills with "B8G8R8A8_SRGB doesn't support ReadPixels" errors, three per new logo.
-[/list]
-[i]This version was checked in game on a large save on both Windows and Mac, in a minimal setup and with the HART mod pack. If something misbehaves, turn on Performance summaries and disable features one by one. Each new option can be switched off on its own.[/i]
+[i]The four new midnight and hourly changes use the Midnight optimization setting. Each steps aside if another mod has a conflicting patch. All four stay off in multiplayer.[/i]
 ```
