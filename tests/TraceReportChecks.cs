@@ -221,14 +221,19 @@ static class TraceReportChecks
         check(Cli(custom, "--warmup", "0", "--out", Path.Combine(folder, "many", "..", "MINE.CSV")) == 2, "trace report: --out refuses another spelling of the input");
         check(Cli(custom, "--warmup", "0", "--out", Path.Combine(many, "trace-1.csv")) == 2, "trace report: --out refuses a trace that is not an input");
         check(Cli("--base", many, "--new", custom, "--warmup", "0", "--out", custom) == 2, "trace report: --out refuses inputs of a comparison");
-        string link = Path.Combine(folder, "other.csv"), notes = Path.Combine(folder, "notes.md");
-        check(HardLink(link, input), "trace report: hard link fixture"); File.WriteAllText(notes, "# Trace notes");
+        string link = Path.Combine(folder, "other.csv"), notes = Path.Combine(folder, "notes.md"), edited = Path.Combine(folder, "edited.md");
+        check(HardLink(link, input), "trace report: hard link fixture"); check(Cli(custom, "--warmup", "0", "--out", edited) == 0, "trace report: edited report fixture"); File.AppendAllText(edited, "\nMy observations\n");
+        foreach (string text in new[] { "", "# Trace notes", "# Trace comparison notes\n\nMy observations\n", "# Trace report: December playtest\n\nMy observations\n" })
+        {
+            File.WriteAllText(notes, text);
+            check(Cli(input, "--warmup", "0", "--out", notes) == 2 && File.ReadAllText(notes) == text, "trace report: --out keeps a file this tool did not write: " + text.Split('\n')[0]);
+        }
         before = Contents();
         check(Cli(input, "--warmup", "0", "--out", link) == 2, "trace report: --out refuses a hard link to an export");
-        check(Cli(input, "--warmup", "0", "--out", notes) == 2, "trace report: --out refuses to replace a file that is not a report");
+        check(Cli(input, "--warmup", "0", "--out", edited) == 2, "trace report: --out keeps a report someone added notes to");
         check(Contents() == before, "trace report: refused output leaves every export byte for byte unchanged");
         check(Cli("--base", Path.Combine(many, "trace-1.csv"), "--new", custom, "--warmup", "0", "--out", report) == 0, "trace report: a comparison can be written");
-        check(Cli(custom, "--warmup", "0", "--out", report) == 0 && Cli(custom, "--warmup", "0", "--out", report) == 0 && File.ReadAllText(report).StartsWith("# Trace report") && Contents() == before, "trace report: a report can be written and rewritten");
+        check(Cli(custom, "--warmup", "0", "--out", report) == 0 && Cli(custom, "--warmup", "0", "--out", report) == 0 && File.ReadAllText(report).Contains("\n# Trace report: mine\n") && Contents() == before, "trace report: a report can be written and rewritten");
     }
     [DllImport("kernel32", CharSet = CharSet.Unicode, EntryPoint = "CreateHardLinkW")] static extern bool CreateHardLink(string link, string existing, IntPtr security);
     [DllImport("libc", EntryPoint = "link")] static extern int UnixLink(string existing, string link);

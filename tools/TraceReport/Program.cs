@@ -15,7 +15,7 @@ namespace CityPerformance.TraceReport
 <trace> is the trace-*.csv file, or a folder of traces when comparing.
   --warmup <seconds>   leave out this much focused play from the start of each session (default 30)
   --out <file>         write the Markdown report to a file instead of the console; an existing file is
-                       replaced only if it is an earlier report
+                       replaced only if it is an earlier, unedited report
 
 Exit codes: 0 report written, 1 a trace cannot be used, 2 wrong arguments.";
 
@@ -43,8 +43,8 @@ Exit codes: 0 report written, 1 a trace cannot be used, 2 wrong arguments.";
                     if (TraceFile.IsExport(output, TraceFile.Expand(single.Concat(baseline).Concat(candidate))))
                         return Fail("--out would write over a trace export: " + output + ". Choose another name, such as report.md.", 2);
                     // A link or short name can lead to a trace under any name, so what is already there decides.
-                    if (File.Exists(output) && !Report.IsReport(output))
-                        return Fail("--out only replaces an earlier trace report, and this file is something else: " + output, 2);
+                    if (File.Exists(output) && !Report.IsUneditedReport(output))
+                        return Fail("--out only replaces an unedited report from this tool, and this file is something else or was edited: " + output, 2);
                 }
                 List<Run> Load(IEnumerable<string> paths) => TraceFile.Expand(paths).Select(p => Run.Load(TraceFile.Load(p), warmUp)).ToList();
                 string report;
@@ -55,7 +55,7 @@ Exit codes: 0 report written, 1 a trace cannot be used, 2 wrong arguments.";
                     if (runs.Count != 1) return Fail("That folder holds " + runs.Count + " traces. Name one, or compare groups with --base and --new.", 2);
                     report = Report.Single(runs[0]);
                 }
-                if (output == null) Console.Write(report); else { File.WriteAllText(output, report); Console.WriteLine("Report: " + Path.GetFullPath(output)); }
+                if (output == null) Console.Write(report); else { File.WriteAllText(output, Report.ToFile(report)); Console.WriteLine("Report: " + Path.GetFullPath(output)); }
                 return 0;
             }
             catch (TraceException e) { return Fail(e.Message, 1); }
