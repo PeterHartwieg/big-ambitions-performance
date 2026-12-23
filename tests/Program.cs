@@ -126,6 +126,7 @@ class Tests
         OptimizationChecks.Run(Check);
         RefillOwnershipChecks.Run(Check);
         RloDistrictSaveChecks.Run(Check);
+        TraceReportChecks.Run(Check);
         Console.WriteLine($"PASS: {checks} checks");
     }
 }
