@@ -236,6 +236,21 @@ The exact verified game tick supplies the hourly helper targets, and the audited
 
 Camera IDs/names map to fixed 16-camera storage; overflow is reported. Camera time is the CPU interval between render-pipeline begin/end callbacks, **not GPU cost** or a full measure of camera setup. Nested callbacks can overlap. Frame rows also record refill fault/pending state, current target, active count and remaining finite acquisitions, allowing eventual completion and stale backlog to be checked. Unavailable refill counts are -1. GC mode is included in metadata; this mod does not change GC settings.
 
+### Reading and comparing exports
+
+`tools/TraceReport` turns exports into a Markdown report, so a comparison follows the rules above instead of a one-off script. It needs only the .NET SDK: no game files, and it never changes a trace.
+
+```sh
+dotnet run --project tools/TraceReport -c Release -- trace-A.csv                                   # one trace
+dotnet run --project tools/TraceReport -c Release -- --base off-1.csv off-2.csv --new on-1.csv on-2.csv --out report.md
+```
+
+Each `trace-*.csv` is read with its `-hitches`, `-methods` and `-capabilities` files when they are present. `--base` and `--new` also take folders. The report leaves out unfocused, untimed and setup frames plus the first 30 seconds of focused play in each session (`--warmup` changes this), and counts what it left out. `NA` stays unavailable, never zero.
+
+A comparison lists the options, settings and mod versions that differ, and warns about anything that breaks the match: other hardware, resolution, game version or mods, an option that faulted, was not installed or changed during the trace, or a median frame at the fps cap. Exports that repeat frames of the same session are refused.
+
+Each frame time metric has a 95% interval for the change, from resampling whole 5-second blocks because neighbouring frames are not independent. `lower` or `higher` means the interval excludes zero; with at least two runs on each side, no baseline run may overlap a candidate run either. Otherwise the verdict is `unclear`. A single run per side cannot show the noise between runs, and the report says so. A verdict is not proof that the option caused the change: a trace holds only the newest 8,192 frames, and the route must match. `tests/Tests.csproj` checks the tool against files from the mod's own CSV writers, so a renamed column fails the build.
+
 For the installed October 18 comparison: use the same route with Hard Mode Patch 0.4.1, trace and extra diagnostics on, existing stationary-zone smoothing on, general refill smoothing off. Warm up, drive for several minutes through an in-game hour change, and export. Then enable only general refill smoothing and repeat. Compare focused wall-time distributions, hourly breakdowns, GC, fixed-step catch-up and population completion. A separate details-off run measures the extra diagnostics' overhead. Installation is not evidence of improvement.
 
 ## General refill behavior
