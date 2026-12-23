@@ -238,7 +238,7 @@ Camera IDs/names map to fixed 16-camera storage; overflow is reported. Camera ti
 
 ### Reading and comparing exports
 
-`tools/TraceReport` turns exports into a Markdown report, so a comparison follows the rules above instead of a one-off script. It needs only the .NET SDK: no game files, and it never changes a trace (`--out` refuses the name of a trace file).
+`tools/TraceReport` turns exports into a Markdown report, so a comparison follows the rules above instead of a one-off script. It needs only the .NET SDK: no game files, and it never changes a trace (`--out` replaces an existing file only if it is an earlier report).
 
 ```sh
 dotnet run --project tools/TraceReport -c Release -- trace-A.csv                                   # one trace

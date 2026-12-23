@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using CityPerformance;
 using CityPerformance.TraceReport;
 // tools/TraceReport against files written by the mod's own CSV writers, so a renamed column fails here.
@@ -107,10 +108,19 @@ static class TraceReportChecks
         check(run.WarmUp == 30 && run.Frames.Count == 9 && run.Untimed == 1, "trace report: a recording pause does not use up the warm-up");
         run = Load(Write("part", Gap(true), "focused_frames=59; mean_ms=1000"), 30);
         check(run.WarmUp == 10, "trace report: overwritten focused play counts towards the warm-up");
-        // 50 s of focused play overwritten; the ring starts at 1001. A hitch 10 s earlier had at least 40 s before it, one 40 s earlier maybe only 10 s.
+        // 50 s of focused play overwritten; the ring starts at 1000. A hitch 10 s earlier had at least 40 s before it, one 40 s earlier maybe only 10 s.
         var early = Rows(2, _ => 900, 5); early[0].MonotonicSeconds = 961; early[1].MonotonicSeconds = 991;
         run = Load(Write("early", Rows(40, _ => 1000), "focused_frames=90; mean_ms=1000", early), 30);
         check(run.Hitches.Single().Seconds == 991 && Report.Single(run).Contains("1 archived hitches are left out"), "trace report: an older hitch counts only when it is surely past the warm-up, and the report says so");
+        // 31 s overwritten before a ring that starts at 1000: a 2 s hitch ending there began at 29 s, one of 0.5 s at 30.5 s.
+        var crossing = Rows(1, _ => 2000, 5); crossing[0].MonotonicSeconds = 1000;
+        string crossed = Write("crossing", Rows(40, _ => 1000), "focused_frames=71; mean_ms=1000", crossing);
+        check(Load(crossed, 30).Hitches.Count == 0 && Load(crossed, 29).Hitches.Count == 1, "trace report: a hitch that starts in the warm-up is left out even when it ends later");
+        crossing[0].WallMs = 500;
+        check(Load(Write("after", Rows(40, _ => 1000), "focused_frames=71; mean_ms=1000", crossing), 30).Hitches.Count == 1, "trace report: a hitch that starts just after the warm-up counts");
+        crossing[0].MonotonicSeconds = 850;
+        run = Load(Write("interrupted", Rows(40, _ => 1000), "focused_frames=71; mean_ms=1000", crossing));
+        check(run.Hitches.Count == 1 && run.WarmUpHitches == 0, "trace report: without a warm-up no archived hitch is left out, whatever interrupted the recording");
     }
 
     static void Statistics(Action<bool, string> check)
@@ -211,9 +221,18 @@ static class TraceReportChecks
         check(Cli(custom, "--warmup", "0", "--out", Path.Combine(folder, "many", "..", "MINE.CSV")) == 2, "trace report: --out refuses another spelling of the input");
         check(Cli(custom, "--warmup", "0", "--out", Path.Combine(many, "trace-1.csv")) == 2, "trace report: --out refuses a trace that is not an input");
         check(Cli("--base", many, "--new", custom, "--warmup", "0", "--out", custom) == 2, "trace report: --out refuses inputs of a comparison");
+        string link = Path.Combine(folder, "other.csv"), notes = Path.Combine(folder, "notes.md");
+        check(HardLink(link, input), "trace report: hard link fixture"); File.WriteAllText(notes, "# Trace notes");
+        before = Contents();
+        check(Cli(input, "--warmup", "0", "--out", link) == 2, "trace report: --out refuses a hard link to an export");
+        check(Cli(input, "--warmup", "0", "--out", notes) == 2, "trace report: --out refuses to replace a file that is not a report");
         check(Contents() == before, "trace report: refused output leaves every export byte for byte unchanged");
+        check(Cli("--base", Path.Combine(many, "trace-1.csv"), "--new", custom, "--warmup", "0", "--out", report) == 0, "trace report: a comparison can be written");
         check(Cli(custom, "--warmup", "0", "--out", report) == 0 && Cli(custom, "--warmup", "0", "--out", report) == 0 && File.ReadAllText(report).StartsWith("# Trace report") && Contents() == before, "trace report: a report can be written and rewritten");
     }
+    [DllImport("kernel32", CharSet = CharSet.Unicode, EntryPoint = "CreateHardLinkW")] static extern bool CreateHardLink(string link, string existing, IntPtr security);
+    [DllImport("libc", EntryPoint = "link")] static extern int UnixLink(string existing, string link);
+    static bool HardLink(string link, string existing) => OperatingSystem.IsWindows() ? CreateHardLink(link, existing, IntPtr.Zero) : UnixLink(existing, link) == 0;
     static int Cli(params string[] args)
     {
         var output = Console.Out; var error = Console.Error;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 namespace CityPerformance.TraceReport
@@ -18,9 +19,20 @@ namespace CityPerformance.TraceReport
         private static readonly string[] RuntimeAssemblies = { "System", "Microsoft.", "Mono.", "Unity.", "UnityEngine", "mscorlib", "netstandard" };
         private const int ListedHitches = 15, ListedMethods = 15;
 
+        private const string SingleTitle = "# Trace report: ", CompareTitle = "# Trace comparison";
+        public static bool IsReport(string path)
+        {
+            using (var reader = new StreamReader(path))
+            {
+                var start = new char[SingleTitle.Length + CompareTitle.Length];
+                string text = new string(start, 0, reader.ReadBlock(start, 0, start.Length));
+                return text.StartsWith(SingleTitle, StringComparison.Ordinal) || text.StartsWith(CompareTitle, StringComparison.Ordinal);
+            }
+        }
+
         public static string Single(Run run)
         {
-            var text = new StringBuilder("# Trace report: " + run.Trace.Name + "\n\n");
+            var text = new StringBuilder(SingleTitle + run.Trace.Name + "\n\n");
             var runs = new[] { run };
             RequireFrames(runs, "The trace");
             Traces(text, runs, null);
@@ -43,7 +55,7 @@ namespace CityPerformance.TraceReport
             var all = baseline.Concat(candidate).ToArray();
             RejectOverlap(all);
             RequireFrames(baseline, "The baseline"); RequireFrames(candidate, "The candidate");
-            var text = new StringBuilder("# Trace comparison\n\n");
+            var text = new StringBuilder(CompareTitle + "\n\n");
             Traces(text, baseline, candidate);
             var changes = new List<string>(); var warnings = new List<string>();
             Differences(baseline, candidate, changes, warnings);

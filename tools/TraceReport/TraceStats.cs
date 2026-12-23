@@ -31,10 +31,10 @@ namespace CityPerformance.TraceReport
             var table = trace.Frames;
             // Focused play, not clock time: time in the background or with recording off is not warm-up. The ring keeps
             // only the newest frames, but the session totals say how much focused play it has already overwritten.
-            double kept = 0, firstAt = double.NaN, countedFrom = double.PositiveInfinity;
+            double kept = 0, ringStart = double.NaN, countedFrom = double.PositiveInfinity;
             for (int i = 0; i < table.Rows; i++)
             {
-                if (double.IsNaN(firstAt)) firstAt = table.Get("monotonic_seconds", i);
+                if (double.IsNaN(ringStart)) ringStart = table.Get("monotonic_seconds", i) - (IsTimed(table, i) ? table.Get("wall_ms", i) / 1000 : 0);
                 if (IsTimed(table, i)) kept += table.Get("wall_ms", i) / 1000;
             }
             double session = trace.Meta.Number("focused_frames") * trace.Meta.Number("mean_ms") / 1000;
@@ -57,8 +57,10 @@ namespace CityPerformance.TraceReport
             {
                 if (IsSetup(trace.Hitches, i)) continue;
                 double at = trace.Hitches.Get("monotonic_seconds", i);
-                // Before the ring, only a lower bound is known: focused play since the hitch cannot exceed the clock time since.
-                bool counted = at >= firstAt ? at >= countedFrom : overwritten - (firstAt - at) >= warmUpSeconds;
+                // Like a frame, a hitch counts when it starts after the warm-up. Before the ring only a lower bound is known:
+                // focused play from that start to the ring cannot exceed the clock time between them.
+                double start = at - trace.Hitches.Get("wall_ms", i) / 1000;
+                bool counted = at > ringStart ? at >= countedFrom : Math.Max(0, overwritten - (ringStart - start)) >= warmUpSeconds;
                 if (counted) run.Hitches.Add(Read(trace.Hitches, i)); else run.WarmUpHitches++;
             }
             return run;
