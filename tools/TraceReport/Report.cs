@@ -12,7 +12,8 @@ namespace CityPerformance.TraceReport
         private static readonly string[] Environment = { "game_version", "game_os", "os", "unity", "cpu", "gpu", "api", "screen", "quality", "vsync", "target_fps",
             "gc_incremental", "gc_mode", "game_gate", "details_requested" };
         private static readonly string[] Settings = { "cleanup_maximum_wait_seconds", "cinematic_distance_pct" };
-        private static readonly string[] RowOptions = { "zones_requested", "refill_requested", "trees_requested", "details_requested" };
+        // Also recorded in every frame row. For refill the row is the only place that records a fault.
+        private static readonly string[] RowFeatures = { "zones", "refill", "trees", "details" };
         // Loaded on demand by the runtime, so their presence says nothing about the mod set.
         private static readonly string[] RuntimeAssemblies = { "System", "Microsoft.", "Mono.", "Unity.", "UnityEngine", "mscorlib", "netstandard" };
         private const int ListedHitches = 15, ListedMethods = 15;
@@ -137,14 +138,16 @@ namespace CityPerformance.TraceReport
                 var meta = run.Trace.Meta;
                 void Warn(string message) => found.Add((message, run.Trace.Name));
                 if (!run.Trace.HasMetadata) Warn("no -capabilities.txt, so options, hardware and warm-up before the first row are unknown.");
+                var faulted = new HashSet<string>(RowFeatures.Where(f => FaultedInFrames(run.Trace.Frames, f)));
                 foreach (string option in meta.Values.Keys.Where(k => k.EndsWith("_requested", StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal))
                 {
                     string feature = option.Substring(0, option.Length - 10);
                     if (meta[option] != "True") continue;
-                    if (meta[feature + "_faulted"] == "True") Warn($"`{feature}` was on but had faulted, so the game's own code ran for some or all of it.");
+                    if (meta[feature + "_faulted"] == "True") faulted.Add(feature);
                     else if (meta[feature + "_installed"] == "False") Warn($"`{feature}` was on but not installed.");
                 }
-                foreach (string column in RowOptions)
+                foreach (string feature in faulted.OrderBy(f => f, StringComparer.Ordinal)) Warn($"`{feature}` was on but had faulted, so it did not run for some or all of the trace.");
+                foreach (string column in RowFeatures.Select(f => f + "_requested"))
                 {
                     var table = run.Trace.Frames;
                     if (table.Has(column) && Enumerable.Range(0, table.Rows).Where(i => table.Get("focused", i) == 1).Select(i => table.Get(column, i)).Distinct().Count() > 1)
@@ -157,6 +160,11 @@ namespace CityPerformance.TraceReport
             }
             // One line per problem, not one per trace.
             return found.GroupBy(f => f.Text).Select(g => side + " (" + string.Join(", ", g.Select(f => f.Trace)) + "): " + g.Key).ToList();
+        }
+        private static bool FaultedInFrames(Table table, string feature)
+        {
+            for (int i = 0; i < table.Rows; i++) if (table.Get(feature + "_requested", i) == 1 && table.Get(feature + "_faulted", i) == 1) return true;
+            return false;
         }
         private static bool AtFrameCap(Run run)
         {
@@ -219,6 +227,7 @@ namespace CityPerformance.TraceReport
 
         private static void Hitches(StringBuilder text, Run run)
         {
+            if (run.WarmUpHitches > 0) text.Append($"\n{run.WarmUpHitches} archived hitches are left out: they fell in the warm-up, or may have.\n");
             if (run.Hitches.Count == 0) return;
             Header(text, $"Worst {Math.Min(ListedHitches, run.Hitches.Count)} hitches of the session", "Frame", "Wall ms", "Main traced cost", "Event", "Slowest traced method");
             var methods = new Dictionary<int, (string Name, double Ms)>();

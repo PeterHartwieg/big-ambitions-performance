@@ -14,11 +14,11 @@ namespace CityPerformance.TraceReport
 
 <trace> is the trace-*.csv file, or a folder of traces when comparing.
   --warmup <seconds>   leave out this much focused play from the start of each session (default 30)
-  --out <file>         write the Markdown report to a file instead of the console
+  --out <file>         write the Markdown report to a file instead of the console; refuses the name of a trace file
 
 Exit codes: 0 report written, 1 a trace cannot be used, 2 wrong arguments.";
 
-        private static int Main(string[] args)
+        internal static int Main(string[] args)
         {
             var groups = new Dictionary<string, List<string>> { ["single"] = new List<string>(), ["--base"] = new List<string>(), ["--new"] = new List<string>() };
             string target = "single", output = null; double warmUp = 30;
@@ -37,6 +37,14 @@ Exit codes: 0 report written, 1 a trace cannot be used, 2 wrong arguments.";
             if (!compare && !(single.Count == 1 && baseline.Count == 0 && candidate.Count == 0)) return Fail(Usage, 2);
             try
             {
+                if (output != null)
+                {
+                    // Follow a file link, so a harmless name cannot lead to a trace.
+                    string destination = File.Exists(output) ? File.ResolveLinkTarget(output, true)?.FullName ?? output : output;
+                    var inputs = TraceFile.Expand(single.Concat(baseline).Concat(candidate));
+                    if (TraceFile.IsExport(output, inputs) || TraceFile.IsExport(destination, inputs))
+                        return Fail("--out would write over a trace export: " + output + ". Choose another name, such as report.md.", 2);
+                }
                 List<Run> Load(IEnumerable<string> paths) => TraceFile.Expand(paths).Select(p => Run.Load(TraceFile.Load(p), warmUp)).ToList();
                 string report;
                 if (compare) report = Report.Compare(Load(baseline), Load(candidate));

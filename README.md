@@ -238,14 +238,14 @@ Camera IDs/names map to fixed 16-camera storage; overflow is reported. Camera ti
 
 ### Reading and comparing exports
 
-`tools/TraceReport` turns exports into a Markdown report, so a comparison follows the rules above instead of a one-off script. It needs only the .NET SDK: no game files, and it never changes a trace.
+`tools/TraceReport` turns exports into a Markdown report, so a comparison follows the rules above instead of a one-off script. It needs only the .NET SDK: no game files, and it never changes a trace (`--out` refuses the name of a trace file).
 
 ```sh
 dotnet run --project tools/TraceReport -c Release -- trace-A.csv                                   # one trace
 dotnet run --project tools/TraceReport -c Release -- --base off-1.csv off-2.csv --new on-1.csv on-2.csv --out report.md
 ```
 
-Each `trace-*.csv` is read with its `-hitches`, `-methods` and `-capabilities` files when they are present. `--base` and `--new` also take folders. The report leaves out unfocused, untimed and setup frames plus the first 30 seconds of focused play in each session (`--warmup` changes this), and counts what it left out. `NA` stays unavailable, never zero.
+Each `trace-*.csv` is read with its `-hitches`, `-methods` and `-capabilities` files when they are present. `--base` and `--new` also take folders. The report leaves out unfocused, untimed and setup frames plus the first 30 seconds of focused play in each session (`--warmup` changes this; time in the background does not count), and counts what it left out. `NA` stays unavailable, never zero.
 
 A comparison lists the options, settings and mod versions that differ, and warns about anything that breaks the match: other hardware, resolution, game version or mods, an option that faulted, was not installed or changed during the trace, or a median frame at the fps cap. Exports that repeat frames of the same session are refused.
 

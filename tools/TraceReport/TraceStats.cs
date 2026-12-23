@@ -22,46 +22,54 @@ namespace CityPerformance.TraceReport
         public TraceFile Trace;
         public readonly List<Frame> Frames = new List<Frame>();
         public readonly List<Frame> Hitches = new List<Frame>();
-        public int Unfocused, Untimed, Setup, WarmUp;
+        public int Unfocused, Untimed, Setup, WarmUp, WarmUpHitches;
         public double Seconds => Frames.Sum(f => f.WallMs) / 1000;
 
         public static Run Load(TraceFile trace, double warmUpSeconds)
         {
             var run = new Run { Trace = trace };
             var table = trace.Frames;
-            double start = SessionStart(trace) + warmUpSeconds;
+            // Focused play, not clock time: time in the background or with recording off is not warm-up. The ring keeps
+            // only the newest frames, but the session totals say how much focused play it has already overwritten.
+            double kept = 0, firstAt = double.NaN, countedFrom = double.PositiveInfinity;
+            for (int i = 0; i < table.Rows; i++)
+            {
+                if (double.IsNaN(firstAt)) firstAt = table.Get("monotonic_seconds", i);
+                if (IsTimed(table, i)) kept += table.Get("wall_ms", i) / 1000;
+            }
+            double session = trace.Meta.Number("focused_frames") * trace.Meta.Number("mean_ms") / 1000;
+            double overwritten = double.IsNaN(session) ? 0 : Math.Max(0, session - kept), played = overwritten;
             for (int i = 0; i < table.Rows; i++)
             {
                 if (table.Get("focused", i) != 1) { run.Unfocused++; continue; }
-                double wall = table.Get("wall_ms", i);
-                if (double.IsNaN(wall) || double.IsInfinity(wall) || wall < 0) { run.Untimed++; continue; }
+                if (!IsTimed(table, i)) { run.Untimed++; continue; }
+                double wall = table.Get("wall_ms", i), before = played;
+                played += wall / 1000; // Setup frames are focused play too.
+                bool counted = before >= warmUpSeconds;
+                if (counted) countedFrom = Math.Min(countedFrom, table.Get("monotonic_seconds", i));
                 if (IsSetup(table, i)) { run.Setup++; continue; }
-                if (table.Get("monotonic_seconds", i) < start) { run.WarmUp++; continue; }
+                if (!counted) { run.WarmUp++; continue; }
                 var frame = Read(table, i);
                 frame.Gc = i > 0 && table.Get("gc0_total", i) > table.Get("gc0_total", i - 1);
                 run.Frames.Add(frame);
             }
-            if (trace.Hitches != null)
-                for (int i = 0; i < trace.Hitches.Rows; i++)
-                    if (!IsSetup(trace.Hitches, i) && trace.Hitches.Get("monotonic_seconds", i) >= start) run.Hitches.Add(Read(trace.Hitches, i));
+            for (int i = 0; trace.Hitches != null && i < trace.Hitches.Rows; i++)
+            {
+                if (IsSetup(trace.Hitches, i)) continue;
+                double at = trace.Hitches.Get("monotonic_seconds", i);
+                // Before the ring, only a lower bound is known: focused play since the hitch cannot exceed the clock time since.
+                bool counted = at >= firstAt ? at >= countedFrom : overwritten - (firstAt - at) >= warmUpSeconds;
+                if (counted) run.Hitches.Add(Read(trace.Hitches, i)); else run.WarmUpHitches++;
+            }
             return run;
+        }
+        private static bool IsTimed(Table table, int row)
+        {
+            double wall = table.Get("wall_ms", row);
+            return table.Get("focused", row) == 1 && wall >= 0 && !double.IsInfinity(wall);
         }
         private static bool IsSetup(Table table, int row) => table.Get("diagnostic_setup", row) == 1 || table.Get("trees_setup", row) == 1;
 
-        // The ring keeps only the newest frames. The session totals say how much focused time was already
-        // overwritten, so a warm-up period that has rolled out of the ring is not trimmed a second time.
-        private static double SessionStart(TraceFile trace)
-        {
-            double first = double.NaN, kept = 0;
-            for (int i = 0; i < trace.Frames.Rows; i++)
-            {
-                double at = trace.Frames.Get("monotonic_seconds", i), wall = trace.Frames.Get("wall_ms", i);
-                if (double.IsNaN(first)) first = at;
-                if (trace.Frames.Get("focused", i) == 1 && !double.IsNaN(wall)) kept += wall / 1000;
-            }
-            double session = trace.Meta.Number("focused_frames") * trace.Meta.Number("mean_ms") / 1000;
-            return double.IsNaN(session) ? first : first - Math.Max(0, session - kept);
-        }
         private static Frame Read(Table table, int row) => new Frame
         {
             Number = (int)table.Get("frame", row), Seconds = table.Get("monotonic_seconds", row), WallMs = table.Get("wall_ms", row),

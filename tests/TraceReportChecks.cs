@@ -86,10 +86,31 @@ static class TraceReportChecks
         // The mod's session totals include setup frames: 98 focused, timed frames of one second.
         var run = Load(Write("select", rows, "focused_frames=98; mean_ms=1000", hitch), 30);
         check(run.Untimed == 1 && run.Unfocused == 1 && run.Setup == 2, "trace report: untimed, unfocused and setup frames are left out and counted");
-        check(run.WarmUp >= 28 && run.WarmUp <= 30 && run.Frames.Count == 96 - run.WarmUp, "trace report: warm-up measured from the first frame when nothing was overwritten");
+        check(run.WarmUp == 30 && run.Frames.Count == 66, "trace report: warm-up measured from the first frame when nothing was overwritten");
         check(run.Hitches.Single().Seconds == 1060, "trace report: warm-up hitches are left out too");
         run = Load(Write("wrapped", rows, "focused_frames=1000; mean_ms=1000", hitch), 30);
         check(run.WarmUp == 0 && run.Hitches.Count == 2, "trace report: warm-up that already left the ring is not trimmed again");
+
+        // 40 one-second frames; before frame 10 the clock jumps 100 s without focused play.
+        TraceRow[] Gap(bool background)
+        {
+            var r = Rows(40, _ => 1000);
+            for (int i = 10; i < 40; i++) r[i].MonotonicSeconds += 100;
+            r[10].WallMs = background ? 100000 : double.NaN; if (background) r[10].Focused = 0;
+            return r;
+        }
+        var late = Rows(2, _ => 900, 5); late[0].MonotonicSeconds = 1115; late[1].MonotonicSeconds = 1138;
+        run = Load(Write("background", Gap(true), "focused_frames=39; mean_ms=1000", late), 30);
+        check(run.WarmUp == 30 && run.Frames.Count == 9 && run.Unfocused == 1, "trace report: background time does not use up the warm-up");
+        check(run.Hitches.Single().Seconds == 1138 && run.WarmUpHitches == 1, "trace report: nor does it for hitches");
+        run = Load(Write("paused", Gap(false), "focused_frames=39; mean_ms=1000"), 30);
+        check(run.WarmUp == 30 && run.Frames.Count == 9 && run.Untimed == 1, "trace report: a recording pause does not use up the warm-up");
+        run = Load(Write("part", Gap(true), "focused_frames=59; mean_ms=1000"), 30);
+        check(run.WarmUp == 10, "trace report: overwritten focused play counts towards the warm-up");
+        // 50 s of focused play overwritten; the ring starts at 1001. A hitch 10 s earlier had at least 40 s before it, one 40 s earlier maybe only 10 s.
+        var early = Rows(2, _ => 900, 5); early[0].MonotonicSeconds = 961; early[1].MonotonicSeconds = 991;
+        run = Load(Write("early", Rows(40, _ => 1000), "focused_frames=90; mean_ms=1000", early), 30);
+        check(run.Hitches.Single().Seconds == 991 && Report.Single(run).Contains("1 archived hitches are left out"), "trace report: an older hitch counts only when it is surely past the warm-up, and the report says so");
     }
 
     static void Statistics(Action<bool, string> check)
@@ -144,6 +165,11 @@ static class TraceReportChecks
         check(Compare(a, Write("again", Rows(3000, _ => 40), off)).Contains("No recorded option"), "trace report: a repeat of the baseline says so");
         text = Compare(a, Write("capped", Rows(3000, _ => 33.4), on.Replace("zones_faulted=False", "zones_faulted=True")));
         check(text.Contains("30 fps cap") && text.Contains("`zones` was on but had faulted"), "trace report: frame cap and faulted feature are flagged");
+        // As the mod exports it: metadata has refill_requested but no refill fault; only the rows have that.
+        TraceRow[] Refill(int requested) { var r = Rows(3000, _ => 40); for (int i = 0; i < 3000; i++) { r[i].RefillRequested = requested; r[i].RefillFaulted = i >= 2000 ? 1 : 0; } return r; }
+        string refill = "verified_build=True; zones_requested=False; zones_faulted=False; refill_requested=";
+        check(Compare(a, Write("refill-fault", Refill(1), refill + "True" + pc)).Contains("`refill` was on but had faulted"), "trace report: a refill fault recorded only in frame rows is flagged");
+        check(!Compare(a, Write("refill-off", Refill(0), refill + "False" + pc)).Contains("had faulted"), "trace report: a fault of a switched-off feature is not");
         string pace = on + "\n";
         text = Report.Compare(new[] { Load(Write("cap-a", Rows(3000, _ => 33.5), pace)), Load(Write("cap-b", Rows(3000, _ => 33.6), pace)) }, new[] { Load(Write("cap-c", Rows(3000, _ => 33.1), pace)) });
         check(text.Contains("| at fps cap |") && text.Contains("Baseline (trace-cap-a, trace-cap-b): the median frame sits"), "trace report: jitter at the cap is no median gain, and shared warnings are listed once");
@@ -174,5 +200,25 @@ static class TraceReportChecks
         check(TraceFile.Expand(new[] { many }).Select(Path.GetFileName).SequenceEqual(new[] { "trace-1.csv", "trace-2.csv" }), "trace report: a folder lists frame traces only");
         check(TraceFile.Load(Path.Combine(many, "trace-1-hitches.csv")).Name == "trace-1", "trace report: any file of an export finds the trace");
         check(Refusal(() => TraceFile.Load(Path.Combine(many, "trace-3.csv"))) != null, "trace report: a missing trace is refused");
+
+        Write("out", Rows(20, _ => 20)); string input = Path.Combine(folder, "trace-out.csv"), custom = Path.Combine(folder, "mine.csv"), report = Path.Combine(folder, "report.md");
+        foreach (string end in new[] { ".csv", "-hitches.csv", "-methods.csv", "-capabilities.txt" }) File.Copy(input.Replace(".csv", end), custom.Replace(".csv", end));
+        string Contents() => string.Join("|", Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(f => f != report).OrderBy(f => f, StringComparer.Ordinal).Select(f => f + Convert.ToBase64String(File.ReadAllBytes(f))));
+        string before = Contents();
+        foreach (string source in new[] { input, custom })
+            foreach (string end in new[] { ".csv", "-hitches.csv", "-methods.csv", "-capabilities.txt" })
+                check(Cli(source, "--warmup", "0", "--out", source.Replace(".csv", end)) == 2, "trace report: --out refuses " + Path.GetFileName(source.Replace(".csv", end)));
+        check(Cli(custom, "--warmup", "0", "--out", Path.Combine(folder, "many", "..", "MINE.CSV")) == 2, "trace report: --out refuses another spelling of the input");
+        check(Cli(custom, "--warmup", "0", "--out", Path.Combine(many, "trace-1.csv")) == 2, "trace report: --out refuses a trace that is not an input");
+        check(Cli("--base", many, "--new", custom, "--warmup", "0", "--out", custom) == 2, "trace report: --out refuses inputs of a comparison");
+        check(Contents() == before, "trace report: refused output leaves every export byte for byte unchanged");
+        check(Cli(custom, "--warmup", "0", "--out", report) == 0 && Cli(custom, "--warmup", "0", "--out", report) == 0 && File.ReadAllText(report).StartsWith("# Trace report") && Contents() == before, "trace report: a report can be written and rewritten");
+    }
+    static int Cli(params string[] args)
+    {
+        var output = Console.Out; var error = Console.Error;
+        Console.SetOut(TextWriter.Null); Console.SetError(TextWriter.Null);
+        try { return CityPerformance.TraceReport.Program.Main(args); }
+        finally { Console.SetOut(output); Console.SetError(error); }
     }
 }

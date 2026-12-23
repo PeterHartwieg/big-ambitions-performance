@@ -132,11 +132,15 @@ namespace CityPerformance.TraceReport
         public string ModVersion => Meta.Assemblies.TryGetValue("CityPerformance", out var version) ? version : "?";
 
         private const string CsvEnd = ".csv", HitchEnd = "-hitches.csv", MethodEnd = "-methods.csv", MetaEnd = "-capabilities.txt";
+        private static readonly string[] Ends = { HitchEnd, MethodEnd, MetaEnd, CsvEnd }; // CsvEnd last: it also ends two others.
+        private static string Stem(string path)
+        {
+            string end = Ends.FirstOrDefault(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+            return end == null ? path : path.Substring(0, path.Length - end.Length);
+        }
         public static TraceFile Load(string path)
         {
-            string stem = path;
-            foreach (string end in new[] { HitchEnd, MethodEnd, MetaEnd, CsvEnd })
-                if (path.EndsWith(end, StringComparison.OrdinalIgnoreCase)) { stem = path.Substring(0, path.Length - end.Length); break; }
+            string stem = Stem(path);
             if (!File.Exists(stem + CsvEnd)) throw new TraceException("No trace at " + stem + CsvEnd);
             bool hasMetadata = File.Exists(stem + MetaEnd);
             return new TraceFile
@@ -147,6 +151,15 @@ namespace CityPerformance.TraceReport
                 Methods = File.Exists(stem + MethodEnd) ? Csv(stem + MethodEnd, "method_id", "frame", "inclusive_ms") : null,
                 Meta = Metadata.Read(hasMetadata ? File.ReadAllLines(stem + MetaEnd) : new string[0]), HasMetadata = hasMetadata
             };
+        }
+        // True for a path whose file name belongs to an export: one of the inputs, or anything named like a trace.
+        // Names rather than full paths, so another spelling of the same folder cannot slip through.
+        public static bool IsExport(string path, IEnumerable<string> inputs)
+        {
+            string name = Path.GetFileName(path);
+            bool Same(string other) => string.Equals(name, other, StringComparison.OrdinalIgnoreCase);
+            return name.StartsWith("trace-", StringComparison.OrdinalIgnoreCase) && Ends.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase)) ||
+                inputs.Any(i => Same(Path.GetFileName(i)) || Ends.Any(e => Same(Path.GetFileName(Stem(i)) + e)));
         }
         // A folder means every trace directly inside it.
         public static List<string> Expand(IEnumerable<string> paths)
