@@ -249,6 +249,7 @@ namespace CityPerformance
             AlertOptimization.Describe(metadata);
             StaffingOptimization.Describe(metadata);
             SmoothSleepAndLights.Describe(metadata);
+            BuildingItemIndex.Describe(metadata);
             DetailedTrace.Describe(metadata);
             MidnightCleanup.Describe(metadata);
             TreeLods.Describe(metadata);

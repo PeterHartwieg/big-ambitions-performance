@@ -44,7 +44,7 @@ run() { # run <label> <expected gate word> <command...>
 }
 
 # Windows reference set on the proven version, without the override: the gate must be on.
-for mode in --vanilla --refill-ownership --slider-labels --button-captions --cinematic; do
+for mode in --vanilla --refill-ownership --slider-labels --button-captions --cinematic --item-index; do
   run "Windows DetailCheck $mode" on "${detail[@]}" "$refs" "$dll" "$mode" --game-version "$version" --os windows
 done
 run "Windows SaveCheck --hooks" on "${save[@]}" "$refs" --hooks "$dll" --game-version "$version" --os windows
@@ -53,6 +53,7 @@ run "Windows SaveCheck --hooks" on "${save[@]}" "$refs" --hooks "$dll" --game-ve
 for managed in "$mac_game" "$mac_rig"; do
   name="$(basename "$managed")"
   run "macOS $name DetailCheck --vanilla" on "${detail[@]}" "$managed" "$dll" --vanilla --game-version "$version" --os macos
+  run "macOS $name DetailCheck --item-index" on "${detail[@]}" "$managed" "$dll" --item-index --game-version "$version" --os macos
   run "macOS $name SaveCheck --hooks" on "${save[@]}" "$managed" --hooks "$dll" --game-version "$version" --os macos
 done
 

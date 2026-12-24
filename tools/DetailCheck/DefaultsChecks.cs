@@ -14,7 +14,7 @@ static class DefaultsChecks
             ["cinematic"] = true, ["cameraaudio"] = true,
             ["cleanup"] = true, ["backgroundsaves"] = true,
             ["portraitcache"] = true, ["logoreadback"] = true, ["midnightfast"] = true,
-            ["staffingfast"] = true, ["smoothsleep"] = true,
+            ["staffingfast"] = true, ["smoothsleep"] = true, ["itemindex"] = true,
             ["diagnostics"] = false, ["trace"] = false,
             ["autoexport"] = false, ["details"] = false
         };

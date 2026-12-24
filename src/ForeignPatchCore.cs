@@ -136,7 +136,8 @@ namespace CityPerformance
             Alerts = "alerts", Staffing = "staffing",
             SmoothSleep = "smooth-sleep", CinemaTraffic = "cinema.traffic", CinemaWorld = "cinema.world", CinemaDecals = "cinema.decals",
             CinemaPopulation = "cinema.population", CinemaAudioZones = "cinema.audio-zones", Autosave = "autosave", AutosaveOdin = "autosave.odin", Portrait = "portrait", LogoReadback = "logo-readback",
-            Trees = "trees", Zones = "zones", Cleanup = "cleanup", Refill = "refill";
+            Trees = "trees", Zones = "zones", Cleanup = "cleanup", Refill = "refill",
+            ItemIndex = "item-index."; // plus the scan's name: one guard per scanned method
 
         public const string RigRuntimeAssembly = "AgentTestRuntime";
 
@@ -172,6 +173,11 @@ namespace CityPerformance
             new AcceptedHookSet(Staffing, "persistentcity.food-contract", "PersistentCity",
                 "Persistent City's void postfix only marks its own catalogue entry for the reset registration dirty; it reads no shift state and runs inside CP's bracket",
                 new[] { Po("BuildingRegistration.Reset", "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes.Hook8") }),
+
+            // Entry 9 of the same table.
+            new AcceptedHookSet(ItemIndex + "fill", "persistentcity.food-contract", "PersistentCity",
+                "Persistent City's void postfix only marks its own quantity entry dirty; CP only narrows the items the game's loop walks",
+                new[] { Po("ItemHelper.FillUpShowcaseShelfOrPointOfSale", "PersistentCity.Runtime.LoadedCatalogueLifecycleMembers+Postfixes.Hook9") }),
 
             // RunMainGameTick: CP caps the step only while the time machine runs. Every other prefix below is either a
             // minimum (order-independent with CP's minimum) or acts only while the time machine is off.

@@ -56,6 +56,7 @@ namespace CityPerformance
             Step("preferences", () => MidnightOptimization.Enabled = Pref("midnightfast", 1));
             Step("preferences", () => { bool on = Pref("staffingfast", 1); StaffingOptimization.Enabled = on; AlertOptimization.Enabled = on; });
             Step("preferences", () => SmoothSleepAndLights.Enabled = Pref("smoothsleep", 1));
+            Step("preferences", () => BuildingItemIndex.Enabled = Pref("itemindex", 1));
             Step("quit hooks", () =>
             {
                 Application.quitting -= BackgroundSaves.OnApplicationQuit;
@@ -81,6 +82,7 @@ namespace CityPerformance
             Step("alert optimization", () => AlertOptimization.Install());
             Step("staffing optimization", () => StaffingOptimization.Install());
             Step("smooth sleep and lights", () => SmoothSleepAndLights.Install());
+            Step("building item index", () => BuildingItemIndex.Install());
             Step("tree detail", () => TreeLods.Install());
             Step("Hyperreal discovery", () => HyperrealDiscovery.Initialize());
             Step("Bakery Help", () => BakeryHelp.Initialize());
@@ -192,6 +194,7 @@ namespace CityPerformance
                     .AddToggle("midnightfast", "cityperformance:midnightfast", true, MidnightOptimization.SetEnabled)
                     .AddToggle("staffingfast", "cityperformance:staffingfast", true, x => { StaffingOptimization.SetEnabled(x); AlertOptimization.Enabled = x; })
                     .AddToggle("smoothsleep", "cityperformance:smoothsleep", true, SmoothSleepAndLights.SetEnabled)
+                    .AddToggle("itemindex", "cityperformance:itemindex", true, BuildingItemIndex.SetEnabled)
                     .AddToggle("trace", "cityperformance:trace", false, x => FrameTrace.Recording = x)
                     .AddToggle("autoexport", "cityperformance:autoexport", false, x => FrameTrace.AutoExport = x)
                     .AddToggle("details", "cityperformance:details", false, DetailedTrace.SetEnabled)
@@ -284,6 +287,7 @@ namespace CityPerformance
                 PerformanceMod.Step("alert optimization", () => AlertOptimization.StartCity());
                 PerformanceMod.Step("staffing optimization", () => StaffingOptimization.StartCity());
                 PerformanceMod.Step("smooth sleep and lights", () => SmoothSleepAndLights.StartCity());
+                PerformanceMod.Step("building item index", () => BuildingItemIndex.StartCity());
                 PerformanceMod.Step("detailed diagnostics", () => DetailedTrace.StartCity());
                 PerformanceMod.Step("tree detail", () => TreeLods.StartCity());
                 PerformanceMod.Step("Hyperreal discovery", () => HyperrealDiscovery.StartCity());
@@ -308,6 +312,7 @@ namespace CityPerformance
             PerformanceMod.Contain("alert optimization", () => AlertOptimization.EndCity());
             PerformanceMod.Contain("staffing optimization", () => StaffingOptimization.EndCity());
             PerformanceMod.Contain("smooth sleep and lights", () => SmoothSleepAndLights.EndCity());
+            PerformanceMod.Contain("building item index", () => BuildingItemIndex.EndCity());
             PerformanceMod.Contain("frame trace", () => FrameTrace.FinishSession("city-or-mod-unload"));
             PerformanceMod.Contain("tree detail", () => TreeLods.EndCity());
             PerformanceMod.Contain("cinematic world", () => CinematicWorld.EndCity(cancelZones == false));
