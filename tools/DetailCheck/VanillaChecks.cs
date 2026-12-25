@@ -42,7 +42,7 @@ static class VanillaChecks
             (game.GetType("Culling.CullingGroupController", true), "Update", Type.EmptyTypes),
             (Assembly.Load("ExternalPlugins").GetType("GleyTrafficSystem.TrafficManager", true), "FixedUpdate", Type.EmptyTypes),
         };
-        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
+        string[] installers = { "Refill", "ZoneScheduling", "MidnightCleanup", "BackgroundSaves", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "BuildingItemIndex", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicDecals", "FrameTrace" };
         HashSet<string> PatchedBy()
         {
             var types = new HashSet<string>();
@@ -101,7 +101,7 @@ static class VanillaChecks
             Load(true);
             Check(Clean(), "gate on, no other mods: installers for CP's main Harmony owner run without a failure or exception log");
             var verified = PatchedBy();
-            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
+            foreach (var name in new[] { "Refill", "ZoneScheduling", "MidnightCleanup", "PortraitCache", "LogoReadback", "MidnightOptimization", "AlertOptimization", "StaffingOptimization", "SmoothSleepAndLights", "BuildingItemIndex", "TreeLods", "CinematicWorld", "CinematicAudioZones", "CinematicPopulation", "CinematicTraffic", "CinematicDecals", "FrameTrace", "Timings" })
                 Check(verified.Contains(name), "gate on installs vanilla feature: " + name);
             Check(verified.Contains("BackgroundSaves"), "background autosaves install with the release default on");
             var shape = AccessTools.Field(Feature("PortraitCache"), "shape").GetValue(null);

@@ -1,5 +1,10 @@
 # City Performance changelog
 
+## Unreleased
+
+- Building item index (new option, on by default): nine game methods behind the hourly business run, stock counts and restocking now look only through the items they use instead of every item in the building. Results, item order and Random draws stay the game's. Lists are dropped as soon as a building's items change, at city start and each in-game day. Each method steps aside on its own for a conflicting patch; Persistent City's shelf refill postfix is accepted. Off in multiplayer. Audit: `docs/reviews/2026-12-25-building-item-index.md`.
+- Offline checks on Windows references: `tests/Tests.csproj` (581 checks), `DetailCheck --vanilla` (88) and the new `DetailCheck --item-index` (70), which compares the game's own methods with and without the index. Not yet run in the game or against the Mac assemblies; a rig run is required before release.
+
 ## 0.7.0
 
 - Offline checks passed for `tests/Tests.csproj` (536 checks), `DetailCheck --vanilla` (85 checks on Windows references and 86 on each Mac reference set), `SaveCheck --hooks` and `SaveCheck --roundtrip`.
