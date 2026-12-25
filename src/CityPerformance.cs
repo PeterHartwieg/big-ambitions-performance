@@ -21,7 +21,7 @@ namespace CityPerformance
     public sealed class PerformanceMod : IModBigAmbitions
     {
         internal const string Id = "cityperformance.mod";
-        internal const string Version = "0.7.0";
+        internal const string Version = "0.8.0";
         internal static readonly Harmony Harmony = new Harmony(Id);
         internal static IModLogger Logger;
         internal static volatile bool Diagnostics = false, Smoothing = true, Verified, Faulted, Loaded;

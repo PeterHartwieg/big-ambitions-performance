@@ -1,0 +1,8 @@
+[h2]City Performance 0.8.0[/h2]
+[b]This update reduces how many items the game looks through during hourly business updates, stock counts and restocking.[/b]
+[list]
+[*][b]Building item index.[/b] Nine game methods used to go through every item in a building to find a few shelves, containers or workstations. They now go through only the items they use, in the same order. The game's own rules still decide what happens to each item.
+[*][b]New option.[/b] Find "Skip irrelevant items in hourly business and stock checks" under Settings > Mods > City Performance. It is on by default. Turning it off brings back the game's full search at once.
+[*][b]Other mods.[/b] If another mod has a conflicting patch on one of the nine methods, only that method goes back to the game's own search. Persistent City's shelf refill patch works alongside the index. The index stays off in multiplayer.
+[/list]
+[i]This version passed offline checks against the game's code, but it has not been tested in the game yet. An in-game test is planned after 29 December 2026. Please keep a backup of your saves. If something misbehaves, turn the new option off first and report it in the comments.[/i]

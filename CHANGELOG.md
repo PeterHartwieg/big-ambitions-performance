@@ -1,9 +1,10 @@
 # City Performance changelog
 
-## Unreleased
+## 0.8.0 (25 December 2026)
 
 - Building item index (new option, on by default): nine game methods behind the hourly business run, stock counts and restocking now look only through the items they use instead of every item in the building. Results, item order and Random draws stay the game's. Lists are dropped as soon as a building's items change, at city start and each in-game day. Each method steps aside on its own for a conflicting patch; Persistent City's shelf refill postfix is accepted. Off in multiplayer. Audit: `docs/reviews/2026-12-25-building-item-index.md`.
-- Offline checks on Windows references: `tests/Tests.csproj` (581 checks), `DetailCheck --vanilla` (88) and the new `DetailCheck --item-index` (70), which compares the game's own methods with and without the index. Not yet run in the game or against the Mac assemblies; a rig run is required before release.
+- Not rig-tested. Nothing in 0.8.0 has run in the game on Windows or Mac, so no performance gain is claimed. Peter approved shipping 0.8.0 on 25 December 2026 without independent rig proof. That in-game proof is still pending, as a follow-up after 29 December 2026. The rig proofs listed under 0.7.0 and 0.6.0 do not cover the building item index.
+- Offline checks: `tests/Tests.csproj` (581 checks), `DetailCheck --vanilla` (88 on Windows references, 89 on each Mac reference set) and the new `DetailCheck --item-index` (70 on Windows and on each Mac reference set), which compares the game's own methods with and without the index.
 
 ## 0.7.0
 
