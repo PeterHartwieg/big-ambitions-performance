@@ -4,13 +4,13 @@ Fields for the game's Mod Creator (Main menu > Mods > Mod Creator). This folder 
 
 ## Fields
 
-**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.7.0.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
+**Mod folder:** `CityPerformance`. Unzip `build/CityPerformance-0.8.0.zip` into `ModsLocal` on the PC that uploads; the Mod Creator lists the folders in `ModsLocal`.
 
 **Title:** `City Performance`
 
 **Target build:** `3682`, the game build the mod is compiled against. The behavior features follow the game version gate (game version `Big Ambitions (Build 3682)` plus the OS), not a file hash; see the README.
 
-**Version:** `0.7.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.7.0.zip`; file hashes: `build/CityPerformance.sha256`.
+**Version:** `0.8.0`. Package: `build/CityPerformance/`; archive: `build/CityPerformance-0.8.0.zip`; file hashes: `build/CityPerformance.sha256`.
 
 **Thumbnail:** `workshop/preview.png`, the only image in the package root. Approved artwork; the build script copies it automatically. Gallery cards stay outside the runtime package.
 
@@ -96,16 +96,15 @@ Post bugs in this item's Workshop comments or discussions, one post per problem.
 The mod is free and stays free. If you'd like to say thanks, you can [url=https://www.paypal.com/donate/?hosted_button_id=Q8KVURCRBFLQN]support my Big Ambitions projects via PayPal[/url].
 ```
 
-**Change log** (current release), also in `workshop/CHANGENOTE-0.7.0.txt`:
+**Change log** (current release), also in `workshop/CHANGENOTE-0.8.0.txt`:
 
 ```
-[h2]City Performance 0.7.0[/h2]
-[b]This update focuses on background autosaves, memory cleanup and the work the game does at midnight and every hour.[/b]
+[h2]City Performance 0.8.0[/h2]
+[b]This update reduces how many items the game looks through during hourly business updates, stock counts and restocking.[/b]
 [list]
-[*][b]Background autosaves.[/b] City Performance now makes a fully separate copy of your city with less work during capture. On the first eligible autosave of each city session, it checks that the copy produces exactly the same save data as the game, byte for byte.
-[*][b]Memory cleanup.[/b] When memory use stays steady, cleanup can wait through short loading screens. It runs sooner if memory use grows by 256 MiB, reaches 80% of system RAM or the game receives a low-memory warning. You can set the maximum wait from 1 to 60 minutes. The new default is 30 minutes. Your existing setting carries over.
-[*][b]Midnight.[/b] The game builds each business's daily order history in one pass and looks up neighborhood demand once per item before sorting.
-[*][b]Hourly updates.[/b] Pricing plans in the same neighborhood share a list of possible rivals. When you're outdoors with the map closed, the game can skip refreshing food delivery offers that haven't changed.
+[*][b]Building item index.[/b] Nine game methods used to go through every item in a building to find a few shelves, containers or workstations. They now go through only the items they use, in the same order. The game's own rules still decide what happens to each item.
+[*][b]New option.[/b] Find "Skip irrelevant items in hourly business and stock checks" under Settings > Mods > City Performance. It is on by default. Turning it off brings back the game's full search at once.
+[*][b]Other mods.[/b] If another mod has a conflicting patch on one of the nine methods, only that method goes back to the game's own search. Persistent City's shelf refill patch works alongside the index. The index stays off in multiplayer.
 [/list]
-[i]The four new midnight and hourly changes use the Midnight optimization setting. Each steps aside if another mod has a conflicting patch. All four stay off in multiplayer.[/i]
+[i]This version passed offline checks against the game's code, but it has not been tested in the game yet. An in-game test is planned after 29 December 2026. Please keep a backup of your saves. If something misbehaves, turn the new option off first and report it in the comments.[/i]
 ```
