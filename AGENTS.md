@@ -1,15 +1,16 @@
 # City Performance
 
-This repository is independent from HART Free Camera and other game mods. Never modify game assemblies, saves, running game state or sibling mod repositories as part of a build. Live installation/restart needs explicit session authorization.
+Independent Big Ambitions performance and diagnostics mod. Build and prepare releases from `main` (retain `workshop-release` without rewriting history). See `README.md` for the game-version gate and `docs/reviews/2026-10-22-performance-ownership.md` for the Hard Mode Patch / Mod Pack split.
 
-Mod ownership (Peter, 22 October 2026): City Performance owns performance changes and diagnostics. Hard Mode Patch owns cross-mod compatibility and the modpack's intended gameplay, economy and balance. Bakery Help discovery/build scheduling and Hyperreal lamp discovery belong only to City Performance; Bakery prices and Hyperreal map-return compatibility belong to Hard Mode Patch. The HMP 0.4.2 / CP 0.4.4 candidate pair implements this split. Preserve legacy conflict refusal so older HMP discovery hooks cannot run alongside CP's replacement. Incidental caches needed for gameplay rules stay with those rules.
+## Commands
+- Build and package (allowlist): `tools/build.sh`
+- Core tests (no game deps): `dotnet test tests/Tests.csproj`
+- Offline release checks: `tools/release-checks.sh`
 
-Performance contribution routing (Peter, 18 October 2026): performance fixes requiring Harmony ship through City Performance in the HART modpack. Improvements to another project's own code that do not require Harmony should go upstream as PRs to its owning repository. A source change or candidate build does not establish installation or runtime validation.
-
-Keep changes narrow, configurable and fail-open. Do not suppress vanilla exceptions, change save/economy timing, disable physics globally or promise unmeasured FPS gains. Behavioral patches require exact audited assembly hashes and conflict detection. Do not simply expand the hash allowlist for a new build without re-auditing the patched code.
-
-Never commit game DLLs, decompiled game source, Harmony binaries, generated packages or save data. `tools/build.sh` builds locally and packages an explicit allowlist. `tests/Tests.csproj` tests pure scheduling/metrics without game dependencies. Document runtime validation separately from compile/core-test evidence.
-
-Diagnostic storage (Peter, 21 October 2026): keep historical game logs, trace exports and playtest transcript archives on the home Windows PC under `C:\Users\Peter\HART-Diagnostics\Performance`, not on the MacBook. Mac copies are temporary working data; verify the PC archive before removing them. Keep source, test fixtures, active files and concise working reports local.
-
-Release branch (Peter, 23 October 2026): `main` was created from `workshop-release`. Build and prepare future releases from `main`; retain the old branch and do not rewrite published history. Release defaults enable all behavior experiments and disable recurring diagnostics/trace logging, while preserving existing saved preferences and compatibility guards.
+## Constraints
+- Ownership: City Performance owns performance/diagnostics (including Harmony perf fixes, Bakery Help discovery, and Hyperreal lamp discovery); Hard Mode Patch / HART Mod Pack owns cross-mod compatibility, economy/balance, Bakery prices, and Hyperreal map-return. Preserve legacy HMP conflict refusal. Non-Harmony fixes for other mods go upstream.
+- Safety and fail-open: keep changes narrow, configurable, and fail-open. Never suppress vanilla exceptions, alter save/economy timing, disable physics globally, or claim unmeasured FPS gains.
+- Gating: do not add a game version to `GameGate.Proofs` (`src/Core.cs`) without rig proof, or expand audited target assembly hashes (Bakery, Hyperreal) without re-auditing the target build. Never ship `CityPerformance.force-unproven-game` (`tools/package.py` rejects it).
+- Release defaults: enable proven behavior features and disable recurring diagnostics/trace logging, preserving saved preferences and compatibility guards.
+- Isolation and hygiene: never modify game assemblies, saves, running game state, or sibling mod repos during builds; live install/restart needs explicit authorization. Never commit game DLLs, decompiled source, Harmony binaries, generated packages, or saves.
+- Evidence and logs: document runtime validation separately from offline/core checks. Archive historical logs and traces on Windows under `C:\Users\Peter\HART-Diagnostics\Performance` rather than keeping permanent copies on Mac.
